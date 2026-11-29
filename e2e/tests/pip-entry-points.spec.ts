@@ -1,7 +1,7 @@
 /**
  * E2E: our own ways to open PiP from the page (src/ui/PiPEntryPoints.ts):
- * - the PiP item (YouTube's own PiP name) at the top of the player context menu (watch page and mini player),
- *   absent from the menu in the PiP window;
+ * - the PiP item (YouTube's own PiP name) at the top of the player context menu (watch page, full screen and mini
+ *   player), absent from the menu in the PiP window;
  * - the PiP button in the player controls, hidden in the PiP window.
  * Both are opened with real mouse clicks (a real user activation, as for the owner).
  */
@@ -180,6 +180,30 @@ test.describe('Open PiP from the page (context menu item, controls button)', () 
       await expect
         .poll(() => shownMenuOnPage(page), { timeout: E2E_WAIT_TIMEOUT_MS })
         .toEqual({ hasItem: true, firstIsItem: true, allItemsFit: true });
+    });
+
+    // In full screen YouTube renders the menu inside the player, not in body: without a menu opened before full
+    // screen, the item was missing (found by the owner)
+    test('context menu item in full screen, menu never opened before → opens PiP', async ({
+      videoPageReady: page,
+      assertPiPWindowHasPlayer,
+    }) => {
+      const player = page.locator(E2E_SELECTORS.MOVIE_PLAYER);
+      await player.hover();
+      await page.keyboard.press('f');
+      await page.waitForFunction(() => document.fullscreenElement != null, undefined, {
+        timeout: E2E_WAIT_TIMEOUT_MS,
+      });
+
+      await rightClickPlayer(page, E2E_SELECTORS.MOVIE_PLAYER);
+      await expect
+        .poll(() => shownMenuOnPage(page), { timeout: E2E_WAIT_TIMEOUT_MS })
+        .toEqual({ hasItem: true, firstIsItem: true, allItemsFit: true });
+      await page.locator(MENU_ITEM).click();
+      await assertPiPWindowHasPlayer(page);
+
+      await closePiPAndWait(page);
+      await player.waitFor({ state: 'visible' });
     });
 
     test('context menu item in the mini player opens PiP', async ({

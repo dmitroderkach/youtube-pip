@@ -38,8 +38,14 @@ function addPlayer(): { player: HTMLElement; video: HTMLElement; settings: HTMLE
   return { player, video, settings };
 }
 
-/** body > .ytp-popup.ytp-contextmenu with sized panel and one YouTube item. */
-function addMenu(display = ''): { menu: HTMLElement; panel: HTMLElement; list: HTMLElement } {
+/**
+ * .ytp-popup.ytp-contextmenu with sized panel and one YouTube item, in body (or in `parent`: the player, where YouTube
+ * renders it in full screen).
+ */
+function addMenu(
+  display = '',
+  parent: HTMLElement = document.body
+): { menu: HTMLElement; panel: HTMLElement; list: HTMLElement } {
   const menu = document.createElement('div');
   menu.className = 'ytp-popup ytp-contextmenu';
   menu.style.height = `${MENU_HEIGHT}px`;
@@ -55,7 +61,7 @@ function addMenu(display = ''): { menu: HTMLElement; panel: HTMLElement; list: H
   list.appendChild(youtubeItem);
   panel.appendChild(list);
   menu.appendChild(panel);
-  document.body.appendChild(menu);
+  parent.appendChild(menu);
   return { menu, panel, list };
 }
 
@@ -253,6 +259,20 @@ describe('PiPEntryPoints', () => {
       for (const part of [menu, panel, list]) {
         expect(part.style.height).toBe(`${MENU_HEIGHT + ITEM_HEIGHT}px`);
       }
+    });
+
+    it('is added to the menu YouTube renders inside the player in full screen, never opened before', async () => {
+      const { player, video } = addPlayer();
+      mocks.pipWindowProvider.getWindow.mockReturnValue(null);
+      entryPoints.initialize();
+      // YouTube creates the menu in its handler of the same event: not there yet when ours runs
+      video.addEventListener('contextmenu', () => addMenu('', player), { once: true });
+
+      rightClick(video);
+      await afterContextMenu();
+
+      const list = player.querySelector<HTMLElement>(SELECTORS.PANEL_MENU);
+      expect(list?.firstElementChild?.matches(MENU_ITEM)).toBe(true);
     });
 
     it('stays when the user right-clicks the open menu itself', async () => {
