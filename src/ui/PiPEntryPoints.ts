@@ -217,13 +217,13 @@ export class PiPEntryPoints {
     window.setTimeout(() => {
       this.observeMenus();
       document
-        .querySelectorAll<HTMLElement>(SELECTORS.CONTEXT_MENU)
+        .querySelectorAll<HTMLElement>(SELECTORS.PAGE_CONTEXT_MENUS)
         .forEach((menu) => this.reconcileMenu(menu));
     }, 0);
   };
 
   private observeMenus(): void {
-    document.querySelectorAll<HTMLElement>(SELECTORS.CONTEXT_MENU).forEach((menu) => {
+    document.querySelectorAll<HTMLElement>(SELECTORS.PAGE_CONTEXT_MENUS).forEach((menu) => {
       if (this.observedMenus.has(menu)) return;
       this.observedMenus.add(menu);
       // Stays attached when the menu moves to the PiP document and back

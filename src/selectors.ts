@@ -39,6 +39,12 @@ export const SELECTORS = {
   SHORTS_VIDEO_TITLE: '.ytShortsVideoTitleViewModelShortsVideoTitle',
   YT_DRAGGABLE: 'yt-draggable',
   CONTEXT_MENU: 'body > .ytp-popup.ytp-contextmenu',
+  /**
+   * Player context menus of the page: in body, and inside the player while the page is in full screen (YouTube renders
+   * the menu into the player then, so that it shows in the full screen element).
+   */
+  PAGE_CONTEXT_MENUS:
+    'body > .ytp-popup.ytp-contextmenu, #movie_player > .ytp-popup.ytp-contextmenu, #shorts-player > .ytp-popup.ytp-contextmenu',
   CONTEXT_MENU_CONTAINER: '.ytp-contextmenu',
   /** Any player popup (context menu, settings menu); its items handle keys themselves. */
   PLAYER_POPUP: '.ytp-popup',

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.7.3] - 2026-11-29
+
+### Fixed
+
+- **"Picture-in-picture" missing from the player's context menu in full screen**: in full screen YouTube renders the context menu inside the player (so it shows in the full screen element), not in `body`, and `PiPEntryPoints` only looked for menus in `body`. Unless the menu had been opened before entering full screen (then the same element, already watched, moves into the player), the item was not added. Menus inside the watch and Shorts players are now picked up too. A new e2e test enters full screen with `f` before any menu, then checks the item and opens PiP from it.
+
 ## [2.7.2] - 2026-11-14
 
 ### Fixed
@@ -1266,6 +1272,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **GitHub Actions** for CI/CD and automated releases
 - **Comprehensive documentation** (README, LICENSE, CHANGELOG)
 
+[2.7.3]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.2...refs/tags/v2.7.3
 [2.7.2]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.1...refs/tags/v2.7.2
 [2.7.1]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.0...refs/tags/v2.7.1
 [2.7.0]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.6.4...refs/tags/v2.7.0
