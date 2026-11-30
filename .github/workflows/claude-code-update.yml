@@ -2,8 +2,9 @@ name: Claude Code update
 
 # Weekly (EventBridge Scheduler -> workflow_dispatch, terraform/oncall_schedule.tf; docs/ONCALL.md, "Claude Code
 # updates"): try the newest Claude Code and Agent SDK against our integrations. Green: a PR bumping the pins (opened
-# as the GitHub App, so its checks run) and a Telegram message; after the merge, dev-worker-publish.yml asks the owner
-# to publish the worker image. Red: a Telegram message with what failed. Nothing is changed without the owner.
+# as the GitHub App, so its checks run) and a Telegram message; once the PR's checks pass, the dev-ops Lambda sends the
+# usual merge request (✅ / 🚫, github-gate merges on ✅); after the merge, dev-worker-publish.yml asks the owner to
+# publish the worker image. Red: a Telegram message with what failed. Nothing is changed without the owner.
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +12,12 @@ on:
         description: 'Run the checks even when the pins are already the newest versions'
         type: boolean
         default: false
+
+# The workflow token only reads (versions, the PR's checks); the PR is pushed and opened with the GitHub App's token
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
 
 concurrency:
   group: claude-code-update
@@ -20,7 +27,8 @@ jobs:
   update:
     # On-call runner: the Claude token and Telegram secrets, and the role that may get a GitHub App token
     runs-on: [self-hosted, fargate, oncall]
-    timeout-minutes: 30
+    # The run waits for the PR's own checks before the merge request (up to 45 min)
+    timeout-minutes: 90
 
     steps:
       - name: Checkout code
@@ -124,3 +132,11 @@ jobs:
           PR_OUTCOME: ${{ steps.pr.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: node scripts/claude-update/report.mjs
+
+      - name: Merge request once the PR's checks pass
+        if: steps.pr.outcome == 'success' && steps.pr.outputs.url != ''
+        env:
+          PR_URL: ${{ steps.pr.outputs.url }}
+          # Read-only API calls (the PR and its check runs)
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/claude-update/request-merge.mjs

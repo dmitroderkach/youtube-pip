@@ -87,4 +87,36 @@ const res = await fetch(`https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls
 });
 const pr = await res.json();
 if (!res.ok) throw new Error(`PR: ${res.status} ${pr.message ?? ''}`);
+
+// Earlier update PRs still open (declined or never merged) are superseded by this one: closed, their branches deleted.
+// Best effort: a failure here leaves them open and does not fail the new PR.
+async function api(method, path, payload) {
+  const r = await fetch(`https://api.github.com/repos/${GITHUB_REPOSITORY}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+    },
+    body: payload ? JSON.stringify(payload) : undefined,
+  });
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status}`);
+  return r.status === 204 ? null : r.json();
+}
+try {
+  const open = await api('GET', '/pulls?state=open&per_page=100');
+  for (const old of open) {
+    const ref = old.head?.ref ?? '';
+    if (old.number === pr.number || !ref.startsWith('deps/claude-code-')) continue;
+    if (old.head?.repo?.full_name !== GITHUB_REPOSITORY) continue;
+    await api('POST', `/issues/${old.number}/comments`, {
+      body: `Superseded by #${pr.number} (Claude Code ${CLI}); closed by the weekly update job.`,
+    });
+    await api('PATCH', `/pulls/${old.number}`, { state: 'closed' });
+    await api('DELETE', `/git/refs/heads/${ref}`);
+    console.error(`closed superseded PR #${old.number} (${ref})`);
+  }
+} catch (error) {
+  console.error(`superseded PRs: ${error.message}`);
+}
 console.log(`url=${pr.html_url}`);
