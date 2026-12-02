@@ -37,6 +37,7 @@ import {
   scheduledKey,
   seriesInUse,
   skipNext,
+  unskipSeries,
   updateSeries,
   validTaskId,
 } from './scheduled-tasks.mjs';
@@ -516,7 +517,9 @@ export function createTools({
       if (!shown.length) return 'No scheduled tasks.';
       return shown
         .slice(0, LIMITS.LIST_ITEMS)
-        .map((record) => (isSeries(record) ? describeSeries(record, zone) : describeTask(record)))
+        .map((record) =>
+          isSeries(record) ? describeSeries(record, zone, now()) : describeTask(record)
+        )
         .join('\n');
     },
 
@@ -560,6 +563,22 @@ export function createTools({
       if (result.deleted)
         return `Skipped ${result.skipped}; no occurrence was left, so the series was removed.`;
       return `Skipped ${result.skipped}; next ${result.record.dueAt} (${localWhen(result.record.dueAt, zone)} ${zone}).`;
+    },
+
+    /** Bring back a skipped occurrence: `date` (YYYY-MM-DD) or the nearest skipped one still ahead. */
+    async scheduleUnskip({ id, date }) {
+      const task = validTaskId(id);
+      if (!task) return 'Invalid task id.';
+      const zone = await ownerZone();
+      const result = await changeSeries(s3, task, (record) =>
+        unskipSeries(record, { date }, now(), zone)
+      );
+      if (result.error) return `Not brought back: ${result.error}.`;
+      const next =
+        result.record.state === 'active' && result.record.dueAt
+          ? `; next ${result.record.dueAt} (${localWhen(result.record.dueAt, zone)} ${zone})`
+          : ` (the series is ${result.record.state}: it runs once resumed)`;
+      return `Brought back ${result.restored}${next}.`;
     },
 
     async schedulePause({ id }) {

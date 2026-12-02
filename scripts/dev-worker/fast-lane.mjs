@@ -716,6 +716,7 @@ async function gatedHandover(description, run) {
 export const GATED_TOOLS = [
   'schedule_cancel',
   'schedule_skip',
+  'schedule_unskip',
   'schedule_pause',
   'schedule_resume',
   'web',
@@ -1045,6 +1046,12 @@ export function mcpServer() {
         wrap(tools.scheduleSkip)
       ),
       tool(
+        'schedule_unskip',
+        'Bring back a skipped occurrence of a recurring series (undo schedule_skip): `date` YYYY-MM-DD, or without it the nearest skipped occurrence still ahead. A skipped date already past is not run late. schedule_list shows the skipped dates ahead.',
+        { id: z.string(), date: z.string().optional() },
+        wrap(tools.scheduleUnskip)
+      ),
+      tool(
         'schedule_pause',
         'Pause a recurring series (it keeps its rule; nothing runs until resumed).',
         { id: z.string() },
@@ -1170,6 +1177,7 @@ export const EXPECTED_TOOLS = [
     'schedule_cancel',
     'schedule_update',
     'schedule_skip',
+    'schedule_unskip',
     'schedule_pause',
     'schedule_resume',
     'view_attachment',

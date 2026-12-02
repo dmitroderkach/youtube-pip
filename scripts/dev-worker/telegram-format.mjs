@@ -7,7 +7,7 @@
  * - Inline keyboards and callback data of the worker's buttons (questions, plan approval, permission prompts, /mode).
  */
 
-import { isSeries, seriesLine } from './scheduled-tasks.mjs';
+import { isSeries, seriesLine, skippedAhead } from './scheduled-tasks.mjs';
 
 /** Telegram allows 4096 characters per message; HTML tags count too, so keep a margin. */
 export const HTML_CHUNK_MAX = 3800;
@@ -587,7 +587,10 @@ export function scheduledOrder(tasks) {
  * so); the cancel row is separate so the labels fit a phone's width. The worker (no series buttons) offers the cancel
  * button for a series too (`sch:` deletes the record).
  */
-export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
+export function scheduledKeyboard(
+  tasks,
+  { seriesButtons = false, timeZone = 'Europe/Warsaw', now = Date.now() } = {}
+) {
   return {
     inline_keyboard: tasks.flatMap((task, i) => {
       const n = i + 1;
@@ -611,8 +614,17 @@ export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
       if (task.pending)
         return [[button(`🔎 Змінити ${n}`, 'show'), button(`✖️ Не змінювати ${n}`, 'upd-no')]];
       const cancel = [button(`🗑 Скасувати серію ${n}`, 'del')];
-      if (task.state === 'paused') return [[button(`▶️ Продовжити ${n}`, 'resume')], cancel];
-      return [[button(`⏸ Пауза ${n}`, 'pause'), button(`⏭ Пропустити ${n}`, 'skip')], cancel];
+      // A skipped occurrence still ahead can be brought back (the nearest one; the line lists them all)
+      const unskip = skippedAhead(task, now, timeZone).length
+        ? [[button(`↩️ Повернути пропуск ${n}`, 'unskip')]]
+        : [];
+      if (task.state === 'paused')
+        return [[button(`▶️ Продовжити ${n}`, 'resume')], ...unskip, cancel];
+      return [
+        [button(`⏸ Пауза ${n}`, 'pause'), button(`⏭ Пропустити ${n}`, 'skip')],
+        ...unskip,
+        cancel,
+      ];
     }),
   };
 }
@@ -742,5 +754,19 @@ export function timeZoneZoneKeyboard(choices) {
           callback_data: callbackData('tz', 'z', choice.timeZone),
         },
       ]),
+  };
+}
+
+/** The button under a skip message: brings that date back (`series:<id>:unskip:YYYYMMDD`). */
+export function unskipKeyboard(id, date) {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: '↩️ Повернути',
+          callback_data: callbackData('series', id, 'unskip', date.replace(/-/g, '')),
+        },
+      ],
+    ],
   };
 }

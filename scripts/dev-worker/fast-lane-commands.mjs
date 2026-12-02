@@ -34,6 +34,7 @@ import {
   scheduledKey,
   seriesVersion,
   skipNext,
+  unskipSeries,
   validTaskId,
 } from './scheduled-tasks.mjs';
 import { describeRule } from './recurrence.mjs';
@@ -61,6 +62,7 @@ import {
   scheduledKeyboard,
   scheduledOrder,
   seriesConfirmKeyboard,
+  unskipKeyboard,
   timeZoneZoneKeyboard,
 } from './telegram-format.mjs';
 
@@ -207,8 +209,9 @@ export function createFastLaneCommands({
 
   async function reportScheduled(messageId) {
     const tasks = await scheduledTasks();
-    const html = scheduledHtml(tasks, (await settings()).shared.timeZone);
-    const keyboard = scheduledKeyboard(tasks, { seriesButtons: true });
+    const { timeZone } = (await settings()).shared;
+    const html = scheduledHtml(tasks, timeZone);
+    const keyboard = scheduledKeyboard(tasks, { seriesButtons: true, timeZone });
     if (messageId) return telegram.editHtml(messageId, html, keyboard);
     return telegram.sayHtml(html, keyboard);
   }
@@ -304,6 +307,18 @@ export function createFastLaneCommands({
         const out = skipNext(record, now, timeZone);
         return out.finished ? { ...out, delete: true } : out;
       },
+      // `series:<id>:unskip[:YYYYMMDD]`: the date under a skip message, none from /scheduled (the nearest ahead)
+      unskip: (record) =>
+        unskipSeries(
+          record,
+          {
+            date: /^\d{8}$/.test(version ?? '')
+              ? `${version.slice(0, 4)}-${version.slice(4, 6)}-${version.slice(6)}`
+              : undefined,
+          },
+          now,
+          timeZone
+        ),
       del: () => ({ delete: true }),
     };
     if (!operations[action]) return telegram.say('ℹ️ Це питання вже неактуальне');
@@ -323,9 +338,22 @@ export function createFastLaneCommands({
     }
     if (result.error && !result.before) return telegram.say('ℹ️ Цієї серії вже немає: /scheduled');
     if (!fromConfirmation) {
-      if (result.skipped)
+      if (result.skipped && result.deleted)
         await telegram.say(
-          `⏭ Пропускаю повтор ${result.skipped}${result.deleted ? '; більше повторів немає, серію видалено' : ''}`
+          `⏭ Пропускаю повтор ${result.skipped}; більше повторів немає, серію видалено`
+        );
+      else if (result.skipped)
+        // A skip can be undone (owner, 2026-12-02): the button brings this date back
+        await telegram.sayHtml(
+          escapeHtml(`⏭ Пропускаю повтор ${result.skipped}`),
+          unskipKeyboard(taskId, result.skipped)
+        );
+      else if (result.restored)
+        await telegram.say(
+          `↩️ Повертаю повтор ${result.restored}` +
+            (result.record?.state === 'active' && result.record.dueAt
+              ? `; наступний: ${localWhen(result.record.dueAt, timeZone)}`
+              : '')
         );
       else if (result.error) await telegram.say(`ℹ️ Не вийшло: ${result.error}`);
       return reportScheduled(messageId);

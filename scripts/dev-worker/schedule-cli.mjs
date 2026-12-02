@@ -9,6 +9,7 @@
  *                                                        start, until, count; daily at most often)
  *   node schedule-cli.mjs list                           one-off tasks and series
  *   node schedule-cli.mjs skip|pause|resume <id>
+ *   node schedule-cli.mjs unskip <id> [YYYY-MM-DD]           bring back a skipped occurrence (default: the nearest ahead)
  *   node schedule-cli.mjs update <id> [--text "<task>"] [--repeat '<partial repeat JSON>']
  */
 import { S3Client } from '@aws-sdk/client-s3';
@@ -30,6 +31,7 @@ import {
   scheduledKey,
   seriesInUse,
   skipNext,
+  unskipSeries,
   updateSeries,
   validTaskId,
 } from './scheduled-tasks.mjs';
@@ -91,7 +93,9 @@ export async function run(argv, { store, now = () => Date.now() }) {
       );
       if (!records.length) return 'no scheduled tasks';
       return records
-        .map((record) => (isSeries(record) ? describeSeries(record, zone) : describeTask(record)))
+        .map((record) =>
+          isSeries(record) ? describeSeries(record, zone, now()) : describeTask(record)
+        )
         .join('\n');
     }
     case 'skip': {
@@ -104,6 +108,18 @@ export async function run(argv, { store, now = () => Date.now() }) {
         r.deleted
           ? `skipped ${r.skipped}; no occurrence left, the series was removed`
           : `skipped ${r.skipped}; next ${r.record.dueAt} (${localWhen(r.record.dueAt, zone)} ${zone})`
+      );
+    }
+    case 'unskip': {
+      // Bring back a skipped occurrence: a date (YYYY-MM-DD) or the nearest skipped one still ahead
+      const id = idOf(args[0]);
+      const result = await changeSeries(store, id, (record) =>
+        unskipSeries(record, { date: args[1] }, now(), zone)
+      );
+      return outcome(result, (r) =>
+        r.record.state === 'active' && r.record.dueAt
+          ? `brought back ${r.restored}; next ${r.record.dueAt} (${localWhen(r.record.dueAt, zone)} ${zone})`
+          : `brought back ${r.restored} (the series is ${r.record.state})`
       );
     }
     case 'pause': {
@@ -133,11 +149,13 @@ export async function run(argv, { store, now = () => Date.now() }) {
       return outcome(
         result,
         () =>
-          `the change of ${id} waits for the owner's ✅ (in /scheduled: ✅ Змінити / ✖️ Не змінювати); the series runs as before until then. Tell the owner to confirm it there.`
+          `the change of ${id} waits for the owner's ✅: dev-bot has the fast lane send the owner the new rule with the buttons within a minute (also in /scheduled); the series runs as before until then. Tell the owner to confirm it.`
       );
     }
     default:
-      throw new Error('usage: add | list | skip | pause | resume | update (see schedule.sh)');
+      throw new Error(
+        'usage: add | list | skip | unskip | pause | resume | update (see schedule.sh)'
+      );
   }
 }
 
