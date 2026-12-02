@@ -32,6 +32,7 @@ import {
   resumeSeries,
   retimeAllSeries,
   scheduledKey,
+  seriesVersion,
   skipNext,
   validTaskId,
 } from './scheduled-tasks.mjs';
@@ -227,24 +228,39 @@ export function createFastLaneCommands({
     if (!isSeries(record) || draftExpired(record, Date.now())) return false;
     if (record.state !== 'draft' && !record.pending) return false;
     const { timeZone } = (await settings()).shared;
+    const version = seriesVersion(record);
     await telegram.sayHtml(
       escapeHtml(confirmationText(record, { zone: timeZone, tainted })),
-      seriesConfirmKeyboard(taskId, { update: record.state !== 'draft' })
+      seriesConfirmKeyboard(taskId, { update: record.state !== 'draft', version })
     );
     // Marked as announced, so dev-bot's tick does not ask for the same confirmation again (it asks for drafts and
-    // changes the worker wrote, which carry no mark)
+    // changes the worker wrote, which carry no mark), and as untrusted when this turn read web or log text, so the
+    // warning stays when the confirmation is sent again (/scheduled, a press on an outdated one). Only the version
+    // shown is marked: a draft or a change rewritten meanwhile stays unmarked and gets its own confirmation.
     const stamp = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-    if (record.state === 'draft' && !record.announcedAt) {
-      await changeSeries(store, taskId, (current) => ({
-        record: { ...current, announcedAt: stamp },
-      })).catch((error) => log(`series ${taskId}: announcedAt not written`, error));
-    } else if (record.pending && !record.pending.announcedAt) {
-      await changeSeries(store, taskId, (current) =>
-        current.pending
-          ? { record: { ...current, pending: { ...current.pending, announcedAt: stamp } } }
-          : { record: current }
-      ).catch((error) => log(`series ${taskId}: pending announcedAt not written`, error));
-    }
+    const mark = (part) =>
+      part.announcedAt && (part.untrusted || !tainted)
+        ? null
+        : {
+            ...part,
+            announcedAt: part.announcedAt ?? stamp,
+            ...(tainted ? { untrusted: true } : {}),
+          };
+    const marked = (current) => {
+      if (seriesVersion(current) !== version) return null;
+      if (current.state === 'draft' && !current.pending) {
+        const next = mark(current);
+        return next && { record: next };
+      }
+      const pending = current.pending && mark(current.pending);
+      return pending && { record: { ...current, pending } };
+    };
+    if (marked(record))
+      await changeSeries(
+        store,
+        taskId,
+        (current) => marked(current) ?? { error: 'nothing to mark' }
+      ).catch((error) => log(`series ${taskId}: confirmation mark not written`, error));
     return true;
   }
 
@@ -253,21 +269,34 @@ export function createFastLaneCommands({
    * activates a series or applies a change) or from /scheduled (pause / resume / skip / del). Conditional writes: a
    * record that changed meanwhile is shown again instead of being written over.
    */
-  async function seriesButton(messageId, id, action) {
+  async function seriesButton(messageId, id, value) {
     const taskId = validTaskId(id);
+    const [action, version] = String(value ?? '').split(':');
     const fromConfirmation = ['ok', 'no', 'upd-ok', 'upd-no'].includes(action);
     if (fromConfirmation) await telegram.editButtons(messageId);
     if (!taskId) return telegram.say('ℹ️ Це питання вже неактуальне');
+    if (action === 'show') {
+      // /scheduled: the full confirmation (rule, dates, task, warning) with its own versioned ✅
+      if (await announceSeries(taskId)) return true;
+      return reportScheduled(messageId);
+    }
     const { timeZone } = (await settings()).shared;
     const now = Date.now();
+    // ✅ applies only the version the owner was shown; a record rewritten since is shown again (below)
+    const shown = (record, apply) =>
+      seriesVersion(record) === version
+        ? apply(record)
+        : { stale: true, error: 'changed since shown' };
     const operations = {
       ok: (record) =>
-        draftExpired(record, now)
-          ? { delete: true, expired: true }
-          : activateSeries(record, now, timeZone),
+        shown(record, () =>
+          draftExpired(record, now)
+            ? { delete: true, expired: true }
+            : activateSeries(record, now, timeZone)
+        ),
       no: (record) =>
         record.state === 'draft' ? { delete: true } : { error: 'the series is no longer a draft' },
-      'upd-ok': (record) => confirmUpdate(record, now, timeZone),
+      'upd-ok': (record) => shown(record, () => confirmUpdate(record, now, timeZone)),
       'upd-no': (record) => dropUpdate(record),
       pause: (record) => pauseSeries(record),
       resume: (record) => resumeSeries(record, now, timeZone),
@@ -283,8 +312,12 @@ export function createFastLaneCommands({
       return { error: String(error?.message ?? error) };
     });
     log(`series ${taskId}: ${action} by the owner's button: ${result.error ?? 'done'}`);
-    if (result.conflict) {
-      await telegram.say('ℹ️ Серія змінилась, поки ти натискав: ось актуальна');
+    if (result.conflict || result.stale) {
+      await telegram.say(
+        result.stale
+          ? 'ℹ️ Серія змінилась після того, як я її показав: нічого не застосовано, ось актуальна'
+          : 'ℹ️ Серія змінилась, поки ти натискав: ось актуальна'
+      );
       if (fromConfirmation && (await announceSeries(taskId))) return true;
       return reportScheduled();
     }

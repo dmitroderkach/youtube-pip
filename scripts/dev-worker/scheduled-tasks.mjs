@@ -12,6 +12,8 @@
  * reduce what runs.
  */
 
+import { createHash } from 'node:crypto';
+
 import {
   describeRule,
   isoSeconds,
@@ -137,6 +139,24 @@ export function draftExpired(record, now) {
   return record?.state === 'draft' && now - Date.parse(record.createdAt) > DRAFT_TTL_MS;
 }
 
+/**
+ * What a confirmation asks the owner to approve (a pending change's text and rule, else the draft's), as a short hash.
+ * The confirmation's ✅ / ✖️ carry it, and a press applies only when the record still hashes the same: a draft or a
+ * change rewritten after it was shown (say, by a later turn that read web or log text) is shown again instead.
+ */
+export function seriesVersion(record) {
+  const shown = record?.pending ?? record ?? {};
+  return createHash('sha256')
+    .update(JSON.stringify({ text: shown.text ?? null, repeat: shown.repeat ?? null }))
+    .digest('hex')
+    .slice(0, 10);
+}
+
+/** The record says the turn that wrote its draft or its pending change read web or log text. */
+export function seriesUntrusted(record) {
+  return Boolean(record?.pending ? record.pending.untrusted : record?.untrusted);
+}
+
 function newId(now, random) {
   const stamp = new Date(now)
     .toISOString()
@@ -259,6 +279,13 @@ export function updateSeries(record, { text, repeat } = {}, now, zone) {
     pending.repeat = rule;
   }
   if (!Object.keys(pending).length) return { error: 'nothing to change (text or repeat)' };
+  if (record.state === 'draft') {
+    // A draft is not running yet: changed in place and confirmed anew (its ✅ carries the version shown, so a press on
+    // the old confirmation applies nothing)
+    const changed = { ...record, ...pending };
+    for (const field of ['announcedAt', 'untrusted', 'pending']) delete changed[field];
+    return { record: changed };
+  }
   return { record: { ...record, pending: { ...pending, at: isoSeconds(now) } } };
 }
 
@@ -354,7 +381,9 @@ export function confirmationText(record, { zone, now = Date.now(), tainted = fal
       ? [`Було: ${describeRule(record.repeat)} — ${String(record.text).slice(0, 300)}`]
       : []),
     'Кожен повтор приходить як твоє повідомлення; якщо це робота для воркера, кожен повтор запускає воркера.',
-    ...(tainted ? ['⚠️ Цей хід читав веб / логи: перевір, що це справді твоє прохання.'] : []),
+    ...(tainted || seriesUntrusted(record)
+      ? ['⚠️ Цей хід читав веб / логи: перевір, що це справді твоє прохання.']
+      : []),
     update
       ? 'Зміна діє лише після ✅.'
       : 'Серія запрацює лише після ✅ Створити (чернетка зникне за добу).',

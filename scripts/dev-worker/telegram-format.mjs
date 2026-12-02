@@ -594,10 +594,12 @@ export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
         text,
         callback_data: callbackData('series', task.id, action),
       });
+      // A draft or a change waiting: the line does not show what would be approved, so the confirm button sends the
+      // full confirmation (its own ✅ carries the version shown); cancelling only reduces what runs
       if (task.state === 'draft')
-        return [button(`✅ Створити ${n}`, 'ok'), button(`✖️ Скасувати ${n}`, 'no')];
+        return [button(`🔎 Створити ${n}`, 'show'), button(`✖️ Скасувати ${n}`, 'no')];
       if (task.pending)
-        return [button(`✅ Змінити ${n}`, 'upd-ok'), button(`✖️ Не змінювати ${n}`, 'upd-no')];
+        return [button(`🔎 Змінити ${n}`, 'show'), button(`✖️ Не змінювати ${n}`, 'upd-no')];
       if (task.state === 'paused')
         return [button(`▶️ ${n}`, 'resume'), button(`🗑 Серію ${n}`, 'del')];
       return [
@@ -609,18 +611,21 @@ export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
   };
 }
 
-/** The buttons under a series confirmation (a draft, or a change waiting: `update`). */
-export function seriesConfirmKeyboard(id, { update = false } = {}) {
+/**
+ * The buttons under a series confirmation (a draft, or a change waiting: `update`), with the version shown
+ * (scheduled-tasks.mjs seriesVersion): ✅ applies only that version.
+ */
+export function seriesConfirmKeyboard(id, { update = false, version } = {}) {
   return {
     inline_keyboard: [
       [
         {
           text: update ? '✅ Змінити' : '✅ Створити',
-          callback_data: callbackData('series', id, update ? 'upd-ok' : 'ok'),
+          callback_data: callbackData('series', id, update ? 'upd-ok' : 'ok', version),
         },
         {
           text: '✖️ Скасувати',
-          callback_data: callbackData('series', id, update ? 'upd-no' : 'no'),
+          callback_data: callbackData('series', id, update ? 'upd-no' : 'no', version),
         },
       ],
     ],

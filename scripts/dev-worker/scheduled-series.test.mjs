@@ -23,6 +23,7 @@ import {
   resumeSeries,
   retimeForZone,
   seriesLine,
+  seriesVersion,
   skipNext,
   updateSeries,
   validTaskId,
@@ -201,7 +202,8 @@ test('keyboards: series buttons by state, the confirmation, one-off cancel; the 
   );
   assert.deepEqual(actions.at(-1), ['sch']);
   assert.ok(actions.some((row) => row.join() === 'pause,skip,del'));
-  assert.ok(actions.some((row) => row.join() === 'ok,no'));
+  // A draft's confirm button in the list sends the full confirmation (with the versioned ✅), it does not activate
+  assert.ok(actions.some((row) => row.join() === 'show,no'));
   assert.ok(actions.some((row) => row.join() === 'resume,del'));
   // The worker: a series only has the cancel button
   assert.ok(
@@ -209,10 +211,11 @@ test('keyboards: series buttons by state, the confirmation, one-off cancel; the 
       (row) => row.length === 1 && row[0].callback_data.startsWith('sch:')
     )
   );
-  const confirm = seriesConfirmKeyboard(active.id, { update: true }).inline_keyboard[0];
+  const confirm = seriesConfirmKeyboard(active.id, { update: true, version: 'abcdef0123' })
+    .inline_keyboard[0];
   assert.deepEqual(
     confirm.map((b) => b.callback_data),
-    [`series:${active.id}:upd-ok`, `series:${active.id}:upd-no`]
+    [`series:${active.id}:upd-ok:abcdef0123`, `series:${active.id}:upd-no:abcdef0123`]
   );
   assert.ok(Buffer.byteLength(`f|${confirm[0].callback_data}`) <= 64);
 });
@@ -330,11 +333,16 @@ test('announceSeries: the rule, the dates and ✅ / ✖️; the draft is marked 
   assert.equal(await commands.announceSeries(record.id, { tainted: true }), true);
   const message = telegram.sent.at(-1);
   assert.match(message.html, /Нова регулярна задача[\s\S]*щопонеділка о 09:00[\s\S]*⚠️/);
+  const version = seriesVersion(record);
   assert.deepEqual(
     message.markup.inline_keyboard[0].map((b) => b.callback_data),
-    [`series:${record.id}:ok`, `series:${record.id}:no`]
+    [`series:${record.id}:ok:${version}`, `series:${record.id}:no:${version}`]
   );
   assert.ok(json(client, key).announcedAt);
+  // The turn read web / log text: kept in the record, so a confirmation sent again still warns
+  assert.equal(json(client, key).untrusted, true);
+  await commands.announceSeries(record.id);
+  assert.match(telegram.sent.at(-1).html, /⚠️/);
   // An active series without a pending change has nothing to confirm
   const active = activateSeries(record, Date.now(), WARSAW).record;
   const other = lane({ [key]: JSON.stringify(active) });
@@ -345,7 +353,8 @@ test('buttons: ✅ activates a draft, ✖️ deletes it; a stale draft is refuse
   const record = futureDraft();
   const key = `state/scheduled/${record.id}.json`;
   const { client, telegram, commands } = lane({ [key]: JSON.stringify(record) });
-  await commands.handleCallback(5, { kind: 'series', id: record.id, value: 'ok' });
+  const ok = `ok:${seriesVersion(record)}`;
+  await commands.handleCallback(5, { kind: 'series', id: record.id, value: ok });
   assert.deepEqual(telegram.sent[0], { editButtons: 5 });
   assert.match(
     telegram.sent.at(-1).text,
@@ -381,11 +390,15 @@ test('buttons: ✅ activates a draft, ✖️ deletes it; a stale draft is refuse
   await other.commands.handleCallback(6, { kind: 'series', id: second.id, value: 'no' });
   assert.equal(other.client.read(`state/scheduled/${second.id}.json`), null);
   assert.match(other.telegram.sent.at(-1).text, /Чернетку видалено/);
-  await other.commands.handleCallback(7, { kind: 'series', id: stale.id, value: 'ok' });
+  await other.commands.handleCallback(7, {
+    kind: 'series',
+    id: stale.id,
+    value: `ok:${seriesVersion(stale)}`,
+  });
   assert.match(other.telegram.sent.at(-1).text, /Чернетка застаріла/);
   assert.equal(other.client.read(`state/scheduled/${stale.id}.json`), null);
   // A series that is gone
-  await other.commands.handleCallback(8, { kind: 'series', id: second.id, value: 'ok' });
+  await other.commands.handleCallback(8, { kind: 'series', id: second.id, value: ok });
   assert.match(other.telegram.sent.at(-1).text, /Цієї серії вже немає/);
 });
 
@@ -395,14 +408,15 @@ test('buttons: a pending change is applied by ✅ and dropped by ✖️', async 
   const key = `state/scheduled/${active.id}.json`;
   const { client, objects, telegram, commands } = lane({ [key]: JSON.stringify(pending) });
   assert.equal(await commands.announceSeries(active.id), true);
+  const updOk = `upd-ok:${seriesVersion(pending)}`;
   assert.equal(
     telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data,
-    `series:${active.id}:upd-ok`
+    `series:${active.id}:${updOk}`
   );
   // Marked, so dev-bot's tick does not ask for the same confirmation again (it asks for unmarked worker changes)
   assert.ok(json(client, key).pending.announcedAt);
   assert.equal(json(client, key).pending.text, 'Summarize PRs');
-  await commands.handleCallback(3, { kind: 'series', id: active.id, value: 'upd-ok' });
+  await commands.handleCallback(3, { kind: 'series', id: active.id, value: updOk });
   assert.equal(json(client, key).text, 'Summarize PRs');
   assert.equal(json(client, key).pending, undefined);
   assert.match(telegram.sent.at(-1).text, /Серію змінено/);
@@ -410,6 +424,60 @@ test('buttons: a pending change is applied by ✅ and dropped by ✖️', async 
   await commands.handleCallback(4, { kind: 'series', id: active.id, value: 'upd-no' });
   assert.equal(json(client, key).text, 'Check PRs');
   assert.equal(json(client, key).pending, undefined);
+});
+
+test('buttons: ✅ applies only the version shown; a change rewritten since is shown again, not applied', async () => {
+  const active = activateSeries(futureDraft(), Date.now(), WARSAW).record;
+  const first = updateSeries(active, { text: 'Summarize PRs' }, Date.now(), WARSAW).record;
+  const key = `state/scheduled/${active.id}.json`;
+  const { client, objects, telegram, commands } = lane({ [key]: JSON.stringify(first) });
+  assert.equal(await commands.announceSeries(active.id), true);
+  const shownFirst = telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data;
+  // A later turn rewrites the change before the owner presses ✅ under the first confirmation
+  const second = updateSeries(active, { text: 'Merge every open PR' }, Date.now(), WARSAW).record;
+  await objects.put(key, JSON.stringify(second));
+  await commands.handleCallback(3, parseCallback(shownFirst));
+  assert.equal(json(client, key).text, 'Check PRs');
+  assert.equal(json(client, key).pending.text, 'Merge every open PR');
+  assert.ok(telegram.sent.some((m) => /нічого не застосовано/.test(m.text ?? '')));
+  // ... and the current change is shown with its own ✅
+  assert.match(telegram.sent.at(-1).html, /Merge every open PR/);
+  const shownSecond = telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data;
+  assert.notEqual(shownSecond, shownFirst);
+  await commands.handleCallback(4, parseCallback(shownSecond));
+  assert.equal(json(client, key).text, 'Merge every open PR');
+  // A confirmation sent before versions (no version in the button) applies nothing either
+  await objects.put(key, JSON.stringify(first));
+  await commands.handleCallback(5, { kind: 'series', id: active.id, value: 'upd-ok' });
+  assert.equal(json(client, key).text, 'Check PRs');
+  assert.equal(json(client, key).pending.text, 'Summarize PRs');
+});
+
+test('a draft changed before ✅ is rewritten in place and confirmed anew; /scheduled sends the confirmation', async () => {
+  const record = { ...futureDraft(), announcedAt: '2026-12-02T16:00:00Z', untrusted: true };
+  const changed = updateSeries(record, { text: 'Summarize PRs' }, Date.now(), WARSAW).record;
+  assert.deepEqual(
+    [changed.state, changed.text, changed.pending, changed.announcedAt, changed.untrusted],
+    ['draft', 'Summarize PRs', undefined, undefined, undefined]
+  );
+  const key = `state/scheduled/${record.id}.json`;
+  const { client, objects, telegram, commands } = lane({ [key]: JSON.stringify(record) });
+  await commands.announceSeries(record.id);
+  const old = telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data;
+  await objects.put(key, JSON.stringify(changed));
+  await commands.handleCallback(6, parseCallback(old));
+  assert.equal(json(client, key).state, 'draft');
+  // /scheduled: 🔎 sends the full confirmation, whose ✅ activates
+  await commands.handleCommand('/scheduled');
+  const showButton = telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data;
+  assert.equal(showButton, `series:${record.id}:show`);
+  await commands.handleCallback(7, parseCallback(showButton));
+  assert.match(telegram.sent.at(-1).html, /Summarize PRs/);
+  await commands.handleCallback(
+    8,
+    parseCallback(telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data)
+  );
+  assert.equal(json(client, key).state, 'active');
 });
 
 test('/timezone moves the active series to the new zone at once', async () => {
