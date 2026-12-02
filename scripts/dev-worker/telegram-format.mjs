@@ -581,15 +581,25 @@ export function scheduledOrder(tasks) {
 
 /**
  * The buttons of /scheduled: a cancel button per one-off task (`sch:<id>`); with `seriesButtons` (the fast lane,
- * which handles `series:` presses) a row per series: a draft ✅ / ✖️, a change waiting ✅ / ✖️, an active series ⏸ / ⏭ /
- * 🗑, a paused one ▶️ / 🗑. The worker (no series buttons) offers 🗑 for a series too (`sch:` deletes the record).
+ * which handles `series:` presses) rows per series: a draft ✅ / ✖️, a change waiting ✅ / ✖️, an active series
+ * "⏸ Пауза" / "⏭ Пропустити" and, on its own row, "🗑 Скасувати серію", a paused one "▶️ Продовжити" and the same
+ * cancel row. Every label says what the press does (owner, 2026-12-02: "🗑 Серію" deleted a series without saying
+ * so); the cancel row is separate so the labels fit a phone's width. The worker (no series buttons) offers the cancel
+ * button for a series too (`sch:` deletes the record).
  */
 export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
   return {
-    inline_keyboard: tasks.map((task, i) => {
+    inline_keyboard: tasks.flatMap((task, i) => {
       const n = i + 1;
       if (!isSeries(task) || !seriesButtons)
-        return [{ text: `🗑 Скасувати ${n}`, callback_data: callbackData('sch', task.id) }];
+        return [
+          [
+            {
+              text: isSeries(task) ? `🗑 Скасувати серію ${n}` : `🗑 Скасувати ${n}`,
+              callback_data: callbackData('sch', task.id),
+            },
+          ],
+        ];
       const button = (text, action) => ({
         text,
         callback_data: callbackData('series', task.id, action),
@@ -597,16 +607,12 @@ export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
       // A draft or a change waiting: the line does not show what would be approved, so the confirm button sends the
       // full confirmation (its own ✅ carries the version shown); cancelling only reduces what runs
       if (task.state === 'draft')
-        return [button(`🔎 Створити ${n}`, 'show'), button(`✖️ Скасувати ${n}`, 'no')];
+        return [[button(`🔎 Створити ${n}`, 'show'), button(`✖️ Скасувати ${n}`, 'no')]];
       if (task.pending)
-        return [button(`🔎 Змінити ${n}`, 'show'), button(`✖️ Не змінювати ${n}`, 'upd-no')];
-      if (task.state === 'paused')
-        return [button(`▶️ ${n}`, 'resume'), button(`🗑 Серію ${n}`, 'del')];
-      return [
-        button(`⏸ ${n}`, 'pause'),
-        button(`⏭ Пропустити ${n}`, 'skip'),
-        button(`🗑 Серію ${n}`, 'del'),
-      ];
+        return [[button(`🔎 Змінити ${n}`, 'show'), button(`✖️ Не змінювати ${n}`, 'upd-no')]];
+      const cancel = [button(`🗑 Скасувати серію ${n}`, 'del')];
+      if (task.state === 'paused') return [[button(`▶️ Продовжити ${n}`, 'resume')], cancel];
+      return [[button(`⏸ Пауза ${n}`, 'pause'), button(`⏭ Пропустити ${n}`, 'skip')], cancel];
     }),
   };
 }

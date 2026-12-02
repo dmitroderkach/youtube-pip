@@ -201,16 +201,27 @@ test('keyboards: series buttons by state, the confirmation, one-off cancel; the 
     )
   );
   assert.deepEqual(actions.at(-1), ['sch']);
-  assert.ok(actions.some((row) => row.join() === 'pause,skip,del'));
+  // An active series: pause and skip, then the cancel on its own row; a paused one: resume, then the cancel
+  const joined = actions.map((row) => row.join());
+  assert.ok(joined.join('|').includes('pause,skip|del'));
+  assert.ok(joined.join('|').includes('resume|del'));
   // A draft's confirm button in the list sends the full confirmation (with the versioned ✅), it does not activate
-  assert.ok(actions.some((row) => row.join() === 'show,no'));
-  assert.ok(actions.some((row) => row.join() === 'resume,del'));
-  // The worker: a series only has the cancel button
-  assert.ok(
-    scheduledKeyboard(tasks).inline_keyboard.every(
-      (row) => row.length === 1 && row[0].callback_data.startsWith('sch:')
-    )
-  );
+  assert.ok(joined.includes('show,no'));
+  // Every label says what it does (owner, 2026-12-02: a bare "🗑 Серію" deleted a series unexpectedly)
+  const labels = rows.flat().map((button) => button.text);
+  for (const word of ['Пауза', 'Продовжити', 'Пропустити', 'Скасувати серію']) {
+    assert.ok(
+      labels.some((label) => label.includes(word)),
+      word
+    );
+  }
+  for (const button of rows.flat().filter((b) => parseCallback(b.callback_data).value === 'del')) {
+    assert.match(button.text, /^🗑 Скасувати серію \d+$/);
+  }
+  // The worker: a series only has the cancel button, which says it cancels the series
+  const workerRows = scheduledKeyboard(tasks).inline_keyboard;
+  assert.ok(workerRows.every((row) => row.length === 1 && row[0].callback_data.startsWith('sch:')));
+  assert.ok(workerRows.some((row) => /^🗑 Скасувати серію \d+$/.test(row[0].text)));
   const confirm = seriesConfirmKeyboard(active.id, { update: true, version: 'abcdef0123' })
     .inline_keyboard[0];
   assert.deepEqual(
