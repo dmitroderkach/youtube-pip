@@ -27,7 +27,8 @@ import os
 import re
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import ClientError
@@ -103,8 +104,18 @@ CONTROL_KEYS = {"model", "effort", "mode", "timeZone", "voiceMode", "voiceName",
 # stopTask: the id of the worker's background task to stop (/background in the fast lane)
 CONTROL_TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 CONTROL_VALUE_MAX = 100
-# Tasks the owner scheduled (scripts/dev-worker/schedule.sh): {id, dueAt (UTC ISO), timeZone, text, createdAt}
+# Tasks the owner scheduled (scripts/dev-worker/scheduled-tasks.mjs): one-off {id, dueAt (UTC ISO), timeZone, text,
+# createdAt}, or a series with `repeat` (scripts/dev-worker/recurrence.mjs; state draft / active / paused)
 SCHEDULED_PREFIX = "state/scheduled/"
+# The owner's working time zone (both lanes' /timezone): a series runs at its wall-clock time in the current one
+SETTINGS_KEY = "state/settings.json"
+META_KEY = "state/meta.json"
+DEFAULT_TIME_ZONE = "Europe/Warsaw"
+# A series the owner did not confirm (✅ Створити) within a day is dropped
+DRAFT_TTL_SECONDS = 24 * 3600
+WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+# Most occurrences looked at for one answer (recurrence.mjs MAX_STEPS)
+RECURRENCE_MAX_STEPS = 20000
 # Gate (terraform/dev_worker_ops.tf)
 OPS_BUCKET = os.environ.get("OPS_BUCKET", "")
 TF_APPLY_PROJECT = os.environ.get("TF_APPLY_PROJECT", "")
@@ -835,37 +846,215 @@ def idle_watch():
     return {"status": "warned"}
 
 
+def owner_zone():
+    """The owner's current working time zone (state/settings.json shared.timeZone, the old state/meta.json, else the
+    default); an unknown zone falls back to the default."""
+    settings = read_json(SETTINGS_KEY) or {}
+    shared = settings.get("shared") if isinstance(settings, dict) else None
+    zone = shared.get("timeZone") if isinstance(shared, dict) else None
+    if not zone:
+        meta = read_json(META_KEY) or {}
+        zone = meta.get("timeZone") if isinstance(meta, dict) else None
+    try:
+        ZoneInfo(str(zone))
+        return str(zone)
+    except Exception:
+        return DEFAULT_TIME_ZONE
+
+
+def iso_seconds(moment):
+    """UTC datetime -> "2026-12-08T08:00:00Z" (recurrence.mjs isoSeconds)."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_instant(value):
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def wall_to_utc(day, clock, zone):
+    """The UTC instant of wall-clock `clock` ("HH:MM") on local date `day` in `zone`; fold=0, as recurrence.mjs
+    wallToUtc: a time in a DST gap or overlap uses the offset in force before the switch."""
+    hour, minute = (int(part) for part in clock.split(":"))
+    local = datetime(day.year, day.month, day.day, hour, minute, tzinfo=ZoneInfo(zone), fold=0)
+    return local.astimezone(timezone.utc)
+
+
+def month_day(year, month, day):
+    """Day `day` (1-31, or -1 = last) of a month, clamped to the month's last day."""
+    following = date(year + (month == 12), month % 12 + 1, 1)
+    last = (following - timedelta(days=1)).day
+    return date(year, month, last if day == -1 else min(day, last))
+
+
+def occurrence_days(rule):
+    """Occurrence dates of a rule, ascending, from its start up to `until` (recurrence.mjs occurrenceDays)."""
+    start = date.fromisoformat(rule["start"])
+    until = date.fromisoformat(rule["until"]) if rule.get("until") else None
+    interval = int(rule.get("interval") or 1)
+    for k in range(RECURRENCE_MAX_STEPS):
+        if rule["freq"] == "daily":
+            days = [start + timedelta(days=k * interval)]
+        elif rule["freq"] == "weekly":
+            monday = start - timedelta(days=start.weekday()) + timedelta(weeks=k * interval)
+            days = [monday + timedelta(days=WEEKDAYS.index(d)) for d in rule["byWeekday"]]
+        elif rule["freq"] == "monthly":
+            index = start.month - 1 + k * interval
+            days = [month_day(start.year + index // 12, index % 12 + 1, int(rule["byMonthDay"]))]
+        else:
+            days = [month_day(start.year + k * interval, start.month, start.day)]
+        for day in days:
+            if day < start:
+                continue
+            if until is not None and day > until:
+                return
+            yield day
+
+
+def next_occurrence(rule, zone, after_date=None, not_before=None, exceptions=()):
+    """The first occurrence after local date `after_date` (exclusive) and after the instant `not_before` (exclusive),
+    skipping `exceptions`: (date ISO, UTC datetime) or None (recurrence.mjs nextOccurrence)."""
+    after = date.fromisoformat(after_date) if after_date else None
+    skip = set(exceptions or [])
+    for day in occurrence_days(rule):
+        if after is not None and day <= after:
+            continue
+        if day.isoformat() in skip:
+            continue
+        at = wall_to_utc(day, rule["time"], zone)
+        if not_before is not None and at <= not_before:
+            continue
+        return day.isoformat(), at
+    return None
+
+
+def fire_series(record, now, zone):
+    """The minute tick for one series at `now` (UTC datetime) in the owner's current `zone` (recurrence.mjs
+    fireSeries): {fire, changed, finished, missed, record}. Drafts and paused series never fire; a changed zone re-times
+    the next occurrence (after the last run's date and `anchorAt`); several past occurrences run once (`missed`)."""
+    record = dict(record)
+    if record.get("state") != "active":
+        return {"fire": False, "changed": False, "finished": False, "missed": 0, "record": record}
+    rule = record["repeat"]
+    exceptions = record.get("exceptions") or []
+    changed = False
+    if record.get("dueZone") != zone:
+        anchor = parse_instant(record["anchorAt"]) if record.get("anchorAt") else None
+        upcoming = next_occurrence(rule, zone, record.get("lastFiredDate"), anchor, exceptions)
+        if upcoming is None:
+            return {"fire": False, "changed": True, "finished": True, "missed": 0, "record": record}
+        record.update(dueAt=iso_seconds(upcoming[1]), dueDate=upcoming[0], dueZone=zone)
+        changed = True
+    if parse_instant(record["dueAt"]) > now:
+        return {"fire": False, "changed": changed, "finished": False, "missed": 0, "record": record}
+    missed = 0
+    last_date = record["dueDate"]
+    while True:
+        later = next_occurrence(rule, zone, last_date, None, exceptions)
+        if later is None or later[1] > now:
+            break
+        missed += 1
+        last_date = later[0]
+    fired = int(record.get("fired") or 0) + 1
+    upcoming = next_occurrence(rule, zone, last_date, now, exceptions)
+    finished = upcoming is None or (rule.get("count") is not None and fired >= int(rule["count"]))
+    record.update(fired=fired, lastFiredDate=last_date, lastFiredAt=iso_seconds(now))
+    if upcoming is not None:
+        record.update(dueAt=iso_seconds(upcoming[1]), dueDate=upcoming[0], dueZone=zone)
+    return {"fire": True, "changed": True, "finished": finished, "missed": missed, "record": record}
+
+
+def send_scheduled(task, note, run_suffix=""):
+    """Route a due task like the owner's message (to the fast lane, which answers or hands it over)."""
+    message = {
+        "date": int(time.time()),
+        "chat": {"id": config()["chat_id"]},
+        "message_id": f"scheduled-{task.get('id', 'task')}{run_suffix}",
+    }
+    forward(message, f"{note}\n\n{str(task.get('text', ''))[:4000]}", [])
+
+
+def due_series(key, stored, task, now, zone):
+    """One series record of state/scheduled/: expire an old draft, re-time it for a changed zone, or run it (the
+    record is rewritten first, conditionally on the ETag read: a retried or overlapping tick, or a change the fast lane
+    made meanwhile, fails the write and sends nothing). Returns 1 when it ran."""
+    etag = stored.get("ETag")
+    if task.get("state") == "draft":
+        created = parse_instant(task.get("createdAt") or "1970-01-01T00:00:00Z")
+        if (now - created).total_seconds() > DRAFT_TTL_SECONDS:
+            s3.delete_object(Bucket=STATE_BUCKET, Key=key)
+        return 0
+    result = fire_series(task, now, zone)
+    if not result["changed"]:
+        return 0
+    if result["finished"]:
+        # The last run (or a series with nothing left): removed before it is sent, as a one-off task
+        s3.delete_object(Bucket=STATE_BUCKET, Key=key)
+    else:
+        s3.put_object(
+            Bucket=STATE_BUCKET, Key=key, Body=json.dumps(result["record"], ensure_ascii=False).encode(), IfMatch=etag
+        )
+    if not result["fire"]:
+        return 0
+    after = result["record"]
+    missed = result["missed"]
+    text = str(task.get("text", ""))
+    extra = f" (пропущено повторів: {missed})" if missed else ""
+    say(f"⏰ 🔁 Регулярна задача{extra}: {text[:300]}")
+    missed_note = (
+        f" {missed} earlier occurrence(s) came due while the scheduler was down and were skipped: this is one catch-up run."
+        if missed
+        else ""
+    )
+    ending = " It was the series' last occurrence." if result["finished"] else ""
+    note = (
+        f"[Scheduled task: recurring series {task.get('id', '?')} (run {after.get('fired')}), the owner's wall clock "
+        f"{after.get('repeat', {}).get('time', '?')} in {zone}; it is due now.{missed_note}{ending} Do it as if the "
+        f"owner had just written it.]"
+    )
+    send_scheduled(after, note, f"-{after.get('fired')}")
+    return 1
+
+
 def due_tasks():
-    """Scheduled: every task of state/scheduled/ whose time has come goes to the worker as the owner's message."""
+    """Scheduled: every task of state/scheduled/ whose time has come goes to the fast lane as the owner's message; a
+    series is rewritten with its next occurrence (or removed after its last), a one-off task removed."""
     fired = 0
-    now = time.time()
+    now_ts = time.time()
+    now = datetime.fromtimestamp(now_ts, timezone.utc)
+    zone = None
     listing = s3.list_objects_v2(Bucket=STATE_BUCKET, Prefix=SCHEDULED_PREFIX)
     for item in listing.get("Contents", []):
-        task = read_json(item["Key"])
-        if not task:
+        try:
+            stored = s3.get_object(Bucket=STATE_BUCKET, Key=item["Key"])
+            task = json.loads(stored["Body"].read())
+        except Exception:
+            continue
+        if not isinstance(task, dict):
+            continue
+        if task.get("repeat"):
+            try:
+                zone = zone or owner_zone()
+                fired += due_series(item["Key"], stored, task, now, zone)
+            except Exception as error:
+                print(f"scheduled series {item['Key']}: {error!r}")
             continue
         try:
-            due = datetime.fromisoformat(task["dueAt"].replace("Z", "+00:00")).timestamp()
+            due = parse_instant(task["dueAt"]).timestamp()
         except Exception:
             print(f"scheduled task {item['Key']}: bad dueAt")
             continue
-        if due > now:
+        if due > now_ts:
             continue
         # Removed before it is sent: a retried invocation never sends it twice
         s3.delete_object(Bucket=STATE_BUCKET, Key=item["Key"])
         text = str(task.get("text", ""))[:4000]
-        zone = task.get("timeZone") or "UTC"
+        task_zone = task.get("timeZone") or "UTC"
         say(f"⏰ Запланована задача: {text[:300]}")
-        message = {
-            "date": int(now),
-            "chat": {"id": config()["chat_id"]},
-            "message_id": f"scheduled-{task.get('id', item['Key'])}",
-        }
         note = (
             f"[Scheduled task: the owner set it at {task.get('createdAt', '?')} for {task['dueAt']} "
-            f"({zone}); it is due now. Do it as if the owner had just written it.]"
+            f"({task_zone}); it is due now. Do it as if the owner had just written it.]"
         )
-        forward(message, f"{note}\n\n{text}", [])
+        send_scheduled(task, note)
         fired += 1
     return fired
 

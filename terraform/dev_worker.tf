@@ -402,10 +402,20 @@ resource "aws_iam_role_policy" "dev_bot" {
         Resource = "${aws_s3_bucket.dev_worker_state.arn}/fast-lane/handover/*"
       },
       {
-        # Scheduled tasks of the owner (written by the worker): due ones are read, sent and removed
+        # Scheduled tasks of the owner (written by both lanes): due ones are read and sent; a one-off task is removed, a
+        # recurring series rewritten with its next occurrence (removed after its last; unconfirmed drafts after a day)
         Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:DeleteObject"]
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource = "${aws_s3_bucket.dev_worker_state.arn}/state/scheduled/*"
+      },
+      {
+        # The owner's current working time zone (both lanes' /timezone): a series runs at its wall-clock time there
+        Effect = "Allow"
+        Action = "s3:GetObject"
+        Resource = [
+          "${aws_s3_bucket.dev_worker_state.arn}/state/settings.json",
+          "${aws_s3_bucket.dev_worker_state.arn}/state/meta.json",
+        ]
       },
       {
         Effect    = "Allow"
@@ -451,6 +461,8 @@ resource "aws_lambda_function" "dev_bot" {
   filename         = data.archive_file.dev_bot.output_path
   source_code_hash = data.archive_file.dev_bot.output_base64sha256
   timeout          = 30
+  # tzdata for zoneinfo (recurring scheduled tasks in the owner's zone), not left to the runtime's system files
+  layers = [aws_lambda_layer_version.lambda_deps.arn]
 
   environment {
     variables = {
