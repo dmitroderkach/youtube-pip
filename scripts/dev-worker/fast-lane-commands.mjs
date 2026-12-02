@@ -231,10 +231,19 @@ export function createFastLaneCommands({
       escapeHtml(confirmationText(record, { zone: timeZone, tainted })),
       seriesConfirmKeyboard(taskId, { update: record.state !== 'draft' })
     );
+    // Marked as announced, so dev-bot's tick does not ask for the same confirmation again (it asks for drafts and
+    // changes the worker wrote, which carry no mark)
+    const stamp = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     if (record.state === 'draft' && !record.announcedAt) {
       await changeSeries(store, taskId, (current) => ({
-        record: { ...current, announcedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z') },
+        record: { ...current, announcedAt: stamp },
       })).catch((error) => log(`series ${taskId}: announcedAt not written`, error));
+    } else if (record.pending && !record.pending.announcedAt) {
+      await changeSeries(store, taskId, (current) =>
+        current.pending
+          ? { record: { ...current, pending: { ...current.pending, announcedAt: stamp } } }
+          : { record: current }
+      ).catch((error) => log(`series ${taskId}: pending announcedAt not written`, error));
     }
     return true;
   }

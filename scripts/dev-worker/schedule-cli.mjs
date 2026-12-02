@@ -2,8 +2,8 @@
 /**
  * The worker's `schedule` command for recurring series (schedule.sh calls it; docs/DEV_WORKER.md, "Scheduled tasks").
  * Same records and rules as the fast lane's tools (scheduled-tasks.mjs, recurrence.mjs), conditional writes through
- * s3-objects.mjs. A new series and a change of one wait for the owner's ✅: dev-bot sees the draft within a minute and
- * the fast lane sends the owner its rule with the buttons (a change waiting shows in /scheduled with ✅ / ✖️).
+ * s3-objects.mjs. A new series and a change of one wait for the owner's ✅: dev-bot sees the draft or the change within
+ * a minute and the fast lane sends the owner the rule with the buttons (it also shows in /scheduled with ✅ / ✖️).
  *
  *   node schedule-cli.mjs add "<task>" '<repeat JSON>'   draft series (freq, interval, byWeekday, byMonthDay, time,
  *                                                        start, until, count; daily at most often)

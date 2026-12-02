@@ -399,6 +399,9 @@ test('buttons: a pending change is applied by ✅ and dropped by ✖️', async 
     telegram.sent.at(-1).markup.inline_keyboard[0][0].callback_data,
     `series:${active.id}:upd-ok`
   );
+  // Marked, so dev-bot's tick does not ask for the same confirmation again (it asks for unmarked worker changes)
+  assert.ok(json(client, key).pending.announcedAt);
+  assert.equal(json(client, key).pending.text, 'Summarize PRs');
   await commands.handleCallback(3, { kind: 'series', id: active.id, value: 'upd-ok' });
   assert.equal(json(client, key).text, 'Summarize PRs');
   assert.equal(json(client, key).pending, undefined);
