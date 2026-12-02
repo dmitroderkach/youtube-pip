@@ -8,6 +8,8 @@ on:
     branches: [main, master]
     paths:
       - 'terraform/lambda/**'
+      # Recurrence vectors shared with dev-bot's tests (scheduled series)
+      - 'scripts/dev-worker/recurrence.vectors.json'
       - '.github/workflows/lambda-tests.yml'
 
 concurrency:

@@ -4,3 +4,5 @@ PyJWT==2.9.0
 cryptography==47.0.0
 cffi==2.0.0
 pycparser==3.0
+# IANA time zones for zoneinfo (dev-bot's recurring scheduled tasks), independent of the runtime's system files
+tzdata==2026.6
