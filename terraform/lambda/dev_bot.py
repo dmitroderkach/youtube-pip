@@ -982,6 +982,19 @@ def due_series(key, stored, task, now, zone):
         created = parse_instant(task.get("createdAt") or "1970-01-01T00:00:00Z")
         if (now - created).total_seconds() > DRAFT_TTL_SECONDS:
             s3.delete_object(Bucket=STATE_BUCKET, Key=key)
+        elif not task.get("announcedAt") and FAST_LANE_FUNCTION:
+            # A draft the worker wrote (the fast lane announces its own at once): the fast lane renders the rule and
+            # sends the owner the confirm / cancel buttons; marked first, so a failed send is not repeated every minute
+            # (the draft still shows in /scheduled with the same buttons)
+            marked = {**task, "announcedAt": iso_seconds(now)}
+            s3.put_object(
+                Bucket=STATE_BUCKET, Key=key, Body=json.dumps(marked, ensure_ascii=False).encode(), IfMatch=etag
+            )
+            lambda_client.invoke(
+                FunctionName=FAST_LANE_FUNCTION,
+                InvocationType="Event",
+                Payload=json.dumps({"action": "confirm_series", "id": task.get("id")}).encode(),
+            )
         return 0
     result = fire_series(task, now, zone)
     if not result["changed"]:

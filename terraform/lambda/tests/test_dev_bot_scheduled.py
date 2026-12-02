@@ -154,12 +154,31 @@ class MinuteTick(unittest.TestCase):
 
     def test_paused_series_and_fresh_drafts_are_left_alone_old_drafts_are_dropped(self):
         paused = {**SERIES, "state": "paused"}
-        fresh = {**SERIES, "state": "draft", "createdAt": "2026-12-03T07:00:00Z"}
+        fresh = {
+            **SERIES,
+            "state": "draft",
+            "createdAt": "2026-12-03T07:00:00Z",
+            "announcedAt": "2026-12-03T07:00:01Z",
+        }
         old = {**SERIES, "state": "draft", "createdAt": "2026-12-01T07:00:00Z"}
         bot, s3, fired = self.tick({"p": paused, "f": fresh, "o": old}, "2026-12-03T08:00:20Z")
         self.assertEqual(fired, 0)
         s3.put_object.assert_not_called()
         s3.delete_object.assert_called_once_with(Bucket="bucket", Key="state/scheduled/o.json")
+        bot.forward.assert_not_called()
+
+    def test_a_draft_the_worker_wrote_is_announced_once_through_the_fast_lane(self):
+        draft = {**SERIES, "state": "draft", "createdAt": "2026-12-03T07:59:00Z"}
+        announced = {**draft, "announcedAt": "2026-12-03T07:59:05Z"}
+        bot, s3, fired = self.tick({"d": draft, "a": announced}, "2026-12-03T08:00:20Z")
+        self.assertEqual(fired, 0)
+        put = s3.put_object.call_args.kwargs
+        self.assertEqual((put["Key"], put["IfMatch"]), ("state/scheduled/d.json", '"etag-d"'))
+        self.assertEqual(json.loads(put["Body"])["announcedAt"], "2026-12-03T08:00:20Z")
+        self.assertEqual(s3.put_object.call_count, 1)
+        invoke = bot.lambda_client.invoke.call_args.kwargs
+        self.assertEqual(invoke["FunctionName"], "fast-lane")
+        self.assertEqual(json.loads(invoke["Payload"]), {"action": "confirm_series", "id": SERIES["id"]})
         bot.forward.assert_not_called()
 
     def test_a_one_off_task_is_removed_and_sent_as_before(self):
