@@ -996,6 +996,20 @@ def due_series(key, stored, task, now, zone):
                 Payload=json.dumps({"action": "confirm_series", "id": task.get("id")}).encode(),
             )
         return 0
+    pending = task.get("pending")
+    if isinstance(pending, dict) and not pending.get("announcedAt") and FAST_LANE_FUNCTION:
+        # A change of a series the worker wrote (schedule update; the fast lane announces its own at once): the owner
+        # gets the confirm / cancel buttons from the fast lane, as for a new draft; the series runs as before meanwhile
+        task = {**task, "pending": {**pending, "announcedAt": iso_seconds(now)}}
+        written = s3.put_object(
+            Bucket=STATE_BUCKET, Key=key, Body=json.dumps(task, ensure_ascii=False).encode(), IfMatch=etag
+        )
+        etag = written.get("ETag", etag)
+        lambda_client.invoke(
+            FunctionName=FAST_LANE_FUNCTION,
+            InvocationType="Event",
+            Payload=json.dumps({"action": "confirm_series", "id": task.get("id")}).encode(),
+        )
     result = fire_series(task, now, zone)
     if not result["changed"]:
         return 0

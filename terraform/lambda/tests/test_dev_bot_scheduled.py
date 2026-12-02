@@ -181,6 +181,21 @@ class MinuteTick(unittest.TestCase):
         self.assertEqual(json.loads(invoke["Payload"]), {"action": "confirm_series", "id": SERIES["id"]})
         bot.forward.assert_not_called()
 
+    def test_a_change_the_worker_wrote_is_announced_once_and_the_series_still_runs(self):
+        changed = {**SERIES, "pending": {"text": "new text", "at": "2026-12-03T07:59:00Z"}}
+        announced = {**SERIES, "pending": {"text": "x", "at": "2026-12-03T07:00:00Z", "announcedAt": "2026-12-03T07:00:01Z"}}
+        bot, s3, fired = self.tick({"c": changed, "a": {**announced, "dueAt": "2026-12-04T08:00:00Z"}}, "2026-12-03T08:00:20Z")
+        invoke = bot.lambda_client.invoke.call_args.kwargs
+        self.assertEqual(bot.lambda_client.invoke.call_count, 1)
+        self.assertEqual(json.loads(invoke["Payload"]), {"action": "confirm_series", "id": SERIES["id"]})
+        marks = [json.loads(c.kwargs["Body"]) for c in s3.put_object.call_args_list]
+        self.assertEqual(marks[0]["pending"]["announcedAt"], "2026-12-03T08:00:20Z")
+        # The due run of the unchanged series still happens in the same tick, with the old text
+        self.assertEqual(fired, 1)
+        self.assertEqual(marks[1]["dueAt"], "2026-12-04T08:00:00Z")
+        self.assertEqual(marks[1]["pending"]["announcedAt"], "2026-12-03T08:00:20Z")
+        self.assertTrue(bot.forward.call_args.args[1].endswith("check the open PRs"))
+
     def test_a_one_off_task_is_removed_and_sent_as_before(self):
         one_off = {
             "id": "20261202T155500-7",
