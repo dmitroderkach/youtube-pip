@@ -251,6 +251,7 @@ export function renderStatus(
           `🔊 ${voice.mode ?? 'auto'} · ${voiceModels[voice.model]?.label ?? voice.model ?? '?'} · ${voice.name ?? '?'}`,
         ]
       : []),
-    `🕐 ${shared.timeZone ?? timeZone}${shared.scheduled ? ` · ⏰ ${shared.scheduled}` : ''}`,
+    // ⏰ one-off scheduled tasks, 🔁 recurring series (active and paused)
+    `🕐 ${shared.timeZone ?? timeZone}${shared.scheduled ? ` · ⏰ ${shared.scheduled}` : ''}${shared.series ? ` · 🔁 ${shared.series}` : ''}`,
   ].join('\n');
 }

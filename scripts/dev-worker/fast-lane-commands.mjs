@@ -17,7 +17,25 @@
  * Built around injected clients so it is tested without AWS, Telegram or Claude.
  */
 import { createCompactCommand, keepPending } from './compact-command.mjs';
-import { SCHEDULED_PREFIX, validTaskId } from './scheduled-tasks.mjs';
+import {
+  SCHEDULED_PREFIX,
+  activateSeries,
+  changeSeries,
+  confirmationText,
+  confirmUpdate,
+  draftExpired,
+  dropUpdate,
+  isSeries,
+  localWhen,
+  pauseSeries,
+  readScheduled,
+  resumeSeries,
+  retimeAllSeries,
+  scheduledKey,
+  skipNext,
+  validTaskId,
+} from './scheduled-tasks.mjs';
+import { describeRule } from './recurrence.mjs';
 import {
   isTimeZone,
   timeZoneChoices,
@@ -40,6 +58,8 @@ import {
   planTitle,
   scheduledHtml,
   scheduledKeyboard,
+  scheduledOrder,
+  seriesConfirmKeyboard,
   timeZoneZoneKeyboard,
 } from './telegram-format.mjs';
 
@@ -129,8 +149,12 @@ export function createFastLaneCommands({
 
   async function setTimeZone(timeZone, place) {
     await setShared({ timeZone });
+    // Series run at the owner's wall clock in the current zone: their next run moves with it at once (dev-bot also
+    // re-times a series whose zone differs, should a write here fail)
+    const moved = await retimeAllSeries(store, timeZone, log);
     await telegram.say(
       `🕐 Таймзона: ${timeZone}${place ? ` (${place})` : ''}, зараз ${localTime(timeZone)}.\n` +
+        (moved ? `🔁 Регулярні задачі (${moved}) тепер за цим часом.\n` : '') +
         'Щоденний онкол лишається за розкладом у terraform (18:00 Europe/Warsaw).'
     );
   }
@@ -171,26 +195,118 @@ export function createFastLaneCommands({
 
   // ------------------------------------------------------------------------------------------ /scheduled
 
+  /** One-off tasks and series (expired drafts left out), in the order /scheduled numbers them. */
   async function scheduledTasks() {
-    const tasks = [];
-    for (const key of (await store.list(SCHEDULED_PREFIX)).filter((k) => k.endsWith('.json'))) {
-      try {
-        tasks.push(JSON.parse((await store.get(key)) ?? '{}'));
-      } catch (error) {
-        log(`scheduled task ${key} unreadable`, error);
-      }
-    }
-    return tasks
-      .filter((task) => task.id && task.dueAt)
-      .sort((a, b) => String(a.dueAt).localeCompare(String(b.dueAt)));
+    const now = Date.now();
+    const tasks = (await readScheduled(store, log)).filter(
+      (task) => task.id && (isSeries(task) ? !draftExpired(task, now) : task.dueAt)
+    );
+    return scheduledOrder(tasks);
   }
 
   async function reportScheduled(messageId) {
     const tasks = await scheduledTasks();
     const html = scheduledHtml(tasks, (await settings()).shared.timeZone);
-    const keyboard = scheduledKeyboard(tasks);
+    const keyboard = scheduledKeyboard(tasks, { seriesButtons: true });
     if (messageId) return telegram.editHtml(messageId, html, keyboard);
     return telegram.sayHtml(html, keyboard);
+  }
+
+  // ------------------------------------------------------------------------------------------ recurring series
+
+  /**
+   * The confirmation of a draft or of a change waiting (scheduled-tasks.mjs confirmationText) with ✅ / ✖️ buttons;
+   * sent by the fast lane's handler right after schedule_add / schedule_update, and for a draft the worker wrote when
+   * dev-bot invokes the fast lane ({"action": "confirm_series"}). A draft is marked `announcedAt`. Returns true when
+   * a confirmation was sent.
+   */
+  async function announceSeries(id, { tainted = false } = {}) {
+    const taskId = validTaskId(id);
+    if (!taskId) return false;
+    const record = await store.getJson(scheduledKey(taskId)).catch(() => null);
+    if (!isSeries(record) || draftExpired(record, Date.now())) return false;
+    if (record.state !== 'draft' && !record.pending) return false;
+    const { timeZone } = (await settings()).shared;
+    await telegram.sayHtml(
+      escapeHtml(confirmationText(record, { zone: timeZone, tainted })),
+      seriesConfirmKeyboard(taskId, { update: record.state !== 'draft' })
+    );
+    if (record.state === 'draft' && !record.announcedAt) {
+      await changeSeries(store, taskId, (current) => ({
+        record: { ...current, announcedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z') },
+      })).catch((error) => log(`series ${taskId}: announcedAt not written`, error));
+    }
+    return true;
+  }
+
+  /**
+   * A series button (`series:<id>:<action>`): from a confirmation (ok / no / upd-ok / upd-no: the owner's ✅ is what
+   * activates a series or applies a change) or from /scheduled (pause / resume / skip / del). Conditional writes: a
+   * record that changed meanwhile is shown again instead of being written over.
+   */
+  async function seriesButton(messageId, id, action) {
+    const taskId = validTaskId(id);
+    const fromConfirmation = ['ok', 'no', 'upd-ok', 'upd-no'].includes(action);
+    if (fromConfirmation) await telegram.editButtons(messageId);
+    if (!taskId) return telegram.say('ℹ️ Це питання вже неактуальне');
+    const { timeZone } = (await settings()).shared;
+    const now = Date.now();
+    const operations = {
+      ok: (record) =>
+        draftExpired(record, now)
+          ? { delete: true, expired: true }
+          : activateSeries(record, now, timeZone),
+      no: (record) =>
+        record.state === 'draft' ? { delete: true } : { error: 'the series is no longer a draft' },
+      'upd-ok': (record) => confirmUpdate(record, now, timeZone),
+      'upd-no': (record) => dropUpdate(record),
+      pause: (record) => pauseSeries(record),
+      resume: (record) => resumeSeries(record, now, timeZone),
+      skip: (record) => {
+        const out = skipNext(record, now, timeZone);
+        return out.finished ? { ...out, delete: true } : out;
+      },
+      del: () => ({ delete: true }),
+    };
+    if (!operations[action]) return telegram.say('ℹ️ Це питання вже неактуальне');
+    const result = await changeSeries(store, taskId, operations[action]).catch((error) => {
+      log(`series ${taskId} ${action} failed`, error);
+      return { error: String(error?.message ?? error) };
+    });
+    log(`series ${taskId}: ${action} by the owner's button: ${result.error ?? 'done'}`);
+    if (result.conflict) {
+      await telegram.say('ℹ️ Серія змінилась, поки ти натискав: ось актуальна');
+      if (fromConfirmation && (await announceSeries(taskId))) return true;
+      return reportScheduled();
+    }
+    if (result.error && !result.before) return telegram.say('ℹ️ Цієї серії вже немає: /scheduled');
+    if (!fromConfirmation) {
+      if (result.skipped)
+        await telegram.say(
+          `⏭ Пропускаю повтор ${result.skipped}${result.deleted ? '; більше повторів немає, серію видалено' : ''}`
+        );
+      else if (result.error) await telegram.say(`ℹ️ Не вийшло: ${result.error}`);
+      return reportScheduled(messageId);
+    }
+    const before = result.before;
+    if (result.error) return telegram.say(`ℹ️ Не вийшло: ${result.error}`);
+    if (action === 'ok') {
+      if (result.expired)
+        return telegram.say('ℹ️ Чернетка застаріла (більше доби): попроси створити серію ще раз');
+      return telegram.say(
+        `✅ Серію створено: ${describeRule(result.record.repeat)} — ${String(before.text).slice(0, 200)}.\n` +
+          `Перший запуск: ${localWhen(result.record.dueAt, timeZone)}`
+      );
+    }
+    if (action === 'no') return telegram.say('✖️ Чернетку видалено, серії не буде');
+    if (action === 'upd-ok')
+      return telegram.say(
+        `✅ Серію змінено: ${describeRule(result.record.repeat)} — ${String(result.record.text).slice(0, 200)}` +
+          (result.record.state === 'active'
+            ? `.\nНаступний запуск: ${localWhen(result.record.dueAt, timeZone)}`
+            : '')
+      );
+    return telegram.say('✖️ Зміну скасовано: серія як була');
   }
 
   // ------------------------------------------------------------------------------------------ /plans
@@ -419,6 +535,10 @@ export function createFastLaneCommands({
       else await telegram.say('ℹ️ Це питання вже неактуальне');
       return true;
     }
+    if (kind === 'series') {
+      await seriesButton(messageId, id, value);
+      return true;
+    }
     if (kind === 'sch') {
       const task = validTaskId(id);
       if (task) {
@@ -460,5 +580,5 @@ export function createFastLaneCommands({
     return false;
   }
 
-  return { handleCommand, handleCallback, setShared, reportScheduled };
+  return { handleCommand, handleCallback, setShared, reportScheduled, announceSeries };
 }

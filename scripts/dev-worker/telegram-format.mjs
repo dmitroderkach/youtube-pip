@@ -7,6 +7,8 @@
  * - Inline keyboards and callback data of the worker's buttons (questions, plan approval, permission prompts, /mode).
  */
 
+import { isSeries, seriesLine } from './scheduled-tasks.mjs';
+
 /** Telegram allows 4096 characters per message; HTML tags count too, so keep a margin. */
 export const HTML_CHUNK_MAX = 3800;
 /** A section with more lines than this is folded into an expandable blockquote (tap to expand). */
@@ -535,12 +537,18 @@ export function laneSwitchRow(kind, lane) {
 }
 
 /** `/scheduled`: the owner's scheduled tasks (sorted by due time), in their time zone. */
+/**
+ * `/scheduled`: the recurring series first (scheduled-tasks.mjs seriesLine: the rule, the task, the next run or the
+ * state), then the one-off tasks by time. `tasks` in the order the keyboard numbers them (scheduledOrder).
+ */
 export function scheduledHtml(tasks, timeZone) {
-  if (!tasks.length) return '⏰ Запланованих задач немає. Напиши, наприклад: «о 18:00 перевір CI».';
+  if (!tasks.length)
+    return '⏰ Запланованих задач немає. Напиши, наприклад: «о 18:00 перевір CI» або «щопонеділка о 9 підсумуй PR».';
   return [
     `⏰ <b>Заплановані задачі</b> (${escapeHtml(timeZone)})`,
     '',
     ...tasks.map((task, i) => {
+      if (isSeries(task)) return `<b>${i + 1}.</b> ${escapeHtml(seriesLine(task, timeZone))}`;
       const when = new Date(task.dueAt).toLocaleString('uk-UA', {
         timeZone,
         weekday: 'short',
@@ -554,12 +562,68 @@ export function scheduledHtml(tasks, timeZone) {
   ].join('\n');
 }
 
-/** A cancel button per scheduled task (`sch:<id>`). */
-export function scheduledKeyboard(tasks) {
+/** The order of /scheduled: series (by their next run, drafts and paused last), then one-off tasks by time. */
+export function scheduledOrder(tasks) {
+  const rank = { active: 0, draft: 1, paused: 2 };
+  const by = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const series = tasks
+    .filter(isSeries)
+    .sort(
+      (a, b) =>
+        (rank[a.state] ?? 3) - (rank[b.state] ?? 3) ||
+        by(String(a.dueAt ?? a.createdAt ?? ''), String(b.dueAt ?? b.createdAt ?? ''))
+    );
+  const oneOff = tasks
+    .filter((task) => !isSeries(task) && task.dueAt)
+    .sort((a, b) => by(String(a.dueAt), String(b.dueAt)));
+  return [...series, ...oneOff];
+}
+
+/**
+ * The buttons of /scheduled: a cancel button per one-off task (`sch:<id>`); with `seriesButtons` (the fast lane,
+ * which handles `series:` presses) a row per series: a draft ✅ / ✖️, a change waiting ✅ / ✖️, an active series ⏸ / ⏭ /
+ * 🗑, a paused one ▶️ / 🗑. The worker (no series buttons) offers 🗑 for a series too (`sch:` deletes the record).
+ */
+export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
   return {
-    inline_keyboard: tasks.map((task, i) => [
-      { text: `🗑 Скасувати ${i + 1}`, callback_data: callbackData('sch', task.id) },
-    ]),
+    inline_keyboard: tasks.map((task, i) => {
+      const n = i + 1;
+      if (!isSeries(task) || !seriesButtons)
+        return [{ text: `🗑 Скасувати ${n}`, callback_data: callbackData('sch', task.id) }];
+      const button = (text, action) => ({
+        text,
+        callback_data: callbackData('series', task.id, action),
+      });
+      if (task.state === 'draft')
+        return [button(`✅ Створити ${n}`, 'ok'), button(`✖️ Скасувати ${n}`, 'no')];
+      if (task.pending)
+        return [button(`✅ Змінити ${n}`, 'upd-ok'), button(`✖️ Не змінювати ${n}`, 'upd-no')];
+      if (task.state === 'paused')
+        return [button(`▶️ ${n}`, 'resume'), button(`🗑 Серію ${n}`, 'del')];
+      return [
+        button(`⏸ ${n}`, 'pause'),
+        button(`⏭ Пропустити ${n}`, 'skip'),
+        button(`🗑 Серію ${n}`, 'del'),
+      ];
+    }),
+  };
+}
+
+/** The buttons under a series confirmation (a draft, or a change waiting: `update`). */
+export function seriesConfirmKeyboard(id, { update = false } = {}) {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: update ? '✅ Змінити' : '✅ Створити',
+          callback_data: callbackData('series', id, update ? 'upd-ok' : 'ok'),
+        },
+        {
+          text: '✖️ Скасувати',
+          callback_data: callbackData('series', id, update ? 'upd-no' : 'no'),
+        },
+      ],
+    ],
   };
 }
 

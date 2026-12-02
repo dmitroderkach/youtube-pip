@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 # Scheduled tasks of the owner (docs/DEV_WORKER.md, "Scheduled tasks"): the dev-bot Lambda checks state/scheduled/
-# every minute and sends a due task to the worker as the owner's message (starting the worker when it sleeps).
+# every minute and sends a due task as the owner's message (starting the worker when it sleeps).
 #
-#   schedule add "<YYYY-MM-DD HH:MM>" "<task>" [time zone]   time in the owner's working time zone (state/settings.json)
-#                                                             unless a zone is given; one-off, in the future
-#   schedule list                                             id, due time (UTC and local), task
-#   schedule cancel <id>
+#   schedule add "<YYYY-MM-DD HH:MM>" "<task>" [time zone]   one-off: time in the owner's working time zone
+#                                                             (state/settings.json) unless a zone is given; in the future
+#   schedule add "<task>" --repeat '<repeat JSON>'            recurring series, as a DRAFT: it runs only after the owner's
+#                                                             ✅ (dev-bot has the fast lane send the rule with the buttons)
+#       repeat: {"freq":"daily|weekly|monthly|yearly","interval":N,"byWeekday":["MO","TH"],"byMonthDay":1..31|-1,
+#                "time":"HH:MM","start":"YYYY-MM-DD","until":"YYYY-MM-DD","count":N}; daily at most often; the time is
+#                the owner's wall clock in the current working zone
+#   schedule list                                             one-off tasks and series (rule, state, next run)
+#   schedule cancel <id>                                      a one-off task or a whole series
+#   schedule skip|pause|resume <id>                           a series: skip the next run only / pause / resume
+#   schedule update <id> [--text "<task>"] [--repeat '<partial repeat JSON>']   waits for the owner's ✅ in /scheduled
 set -euo pipefail
 
 PREFIX="s3://${STATE_BUCKET:?}/state/scheduled"
+# Series operations: the same module as the fast lane's tools (scheduled-tasks.mjs, recurrence.mjs)
+CLI="${SCHEDULE_CLI:-/opt/dev-worker/schedule-cli.mjs}"
+[[ -f "${CLI}" ]] || CLI="$(dirname "$(readlink -f "$0")")/schedule-cli.mjs"
 
 # The owner's working time zone: state/settings.json (shared.timeZone, written by both lanes' /timezone), the old
 # state/meta.json as a fallback
@@ -21,6 +31,9 @@ owner_zone() {
 
 case "${1:-}" in
   add)
+    if [[ "${3:-}" == "--repeat" ]]; then
+      exec node "${CLI}" add "${2:?task text}" "${4:?repeat JSON}"
+    fi
     when="${2:?time, e.g. \"2026-11-10 18:00\"}"
     text="${3:?task text}"
     zone="${4:-$(owner_zone)}"
@@ -37,18 +50,15 @@ case "${1:-}" in
       aws s3 cp - "${PREFIX}/${id}.json" --quiet
     echo "scheduled ${id}: ${due} UTC = ${when} ${zone}"
     ;;
-  list)
-    for key in $(aws s3 ls "${PREFIX}/" | awk '{print $4}'); do
-      aws s3 cp "${PREFIX}/${key}" - |
-        jq -r '"\(.id)\t\(.dueAt)\t\(.timeZone)\t\(.text | gsub("\n"; " ") | .[0:200])"'
-    done
+  list | skip | pause | resume | update)
+    exec node "${CLI}" "$@"
     ;;
   cancel)
     aws s3 rm "${PREFIX}/${2:?id}.json" --quiet
     echo "cancelled ${2}"
     ;;
   *)
-    sed -n '4,8p' "$0"
+    sed -n '4,16p' "$0"
     exit 2
     ;;
 esac
