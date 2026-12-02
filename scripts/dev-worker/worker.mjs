@@ -50,8 +50,16 @@ import {
   planTitle,
   scheduledHtml,
   scheduledKeyboard,
+  scheduledOrder,
   VOICE_MODELS,
 } from './telegram-format.mjs';
+import {
+  countScheduled,
+  draftExpired,
+  isSeries,
+  readScheduled,
+  retimeAllSeries,
+} from './scheduled-tasks.mjs';
 import { searchPlaces } from './timezone-search.mjs';
 import {
   SETTINGS_KEY,
@@ -1448,7 +1456,9 @@ async function statusBody({ sleeping }) {
     if (contextUsage) ctx = contextUsage.percentage;
   }
   if (sleeping) sleepingSince ??= new Date().toISOString();
-  const scheduled = (await s3Keys(SCHEDULED_PREFIX).catch(() => [])).length;
+  const { oneOff: scheduled, series } = countScheduled(
+    await readScheduled(stateObjects).catch(() => [])
+  );
   // Still starting (before the restore): the stored settings, not this process's defaults
   const stored =
     workerState === 'starting' && !sleeping
@@ -1473,6 +1483,7 @@ async function statusBody({ sleeping }) {
     voice: { mode: voiceMode(), model: voiceModel(), name: voiceName() },
     timeZone: ownerTimeZone(),
     scheduled,
+    series,
   };
   let record = null;
   try {
@@ -1501,19 +1512,19 @@ const SCHEDULED_COMMAND = /^\/scheduled(@\w+)?$/i;
 /** Tasks the owner scheduled (`schedule` command of the image, scripts/dev-worker/schedule.sh); dev-bot fires them. */
 const SCHEDULED_PREFIX = 'state/scheduled/';
 
+/** One-off tasks and recurring series (expired drafts left out), in /scheduled's order. */
 async function scheduledTasks() {
-  const tasks = [];
-  for (const key of await s3Keys(SCHEDULED_PREFIX)) {
-    try {
-      tasks.push(JSON.parse(await aws('s3', 'cp', `s3://${BUCKET}/${key}`, '-', '--quiet')));
-    } catch (error) {
-      log(`scheduled task ${key} unreadable`, error);
-    }
-  }
-  return tasks.sort((a, b) => String(a.dueAt).localeCompare(String(b.dueAt)));
+  const now = Date.now();
+  const tasks = (await readScheduled(stateObjects, log)).filter((task) =>
+    isSeries(task) ? !draftExpired(task, now) : task.dueAt
+  );
+  return scheduledOrder(tasks);
 }
 
-/** `/scheduled`: the owner's scheduled tasks with a cancel button each, answered by the worker. */
+/**
+ * `/scheduled`: the owner's scheduled tasks with a cancel button each, answered by the worker (the fast lane, which
+ * normally answers it, also has the series' ✅ / ⏸ / ⏭ buttons; here a series only has 🗑).
+ */
 async function reportScheduled(messageId) {
   const tasks = await scheduledTasks().catch((error) => {
     log('scheduled tasks failed', error);
@@ -1553,8 +1564,11 @@ async function setTimeZone(timeZone, place, keyboard) {
   notesForClaude.push(
     `[Worker note: the owner's working time zone is now ${timeZone}${place ? ` (${place})` : ''}; read times the owner gives in it.]`
   );
+  // Recurring series run at the owner's wall clock in the current zone: their next run moves at once
+  const moved = await retimeAllSeries(stateObjects, timeZone, log);
   const text =
     `🕐 Таймзона: ${timeZone}${place ? ` (${place})` : ''}, зараз ${localTimeText(timeZone)}.\n` +
+    (moved ? `🔁 Регулярні задачі (${moved}) тепер за цим часом.\n` : '') +
     'Щоденний онкол лишається за розкладом у terraform (18:00 Europe/Warsaw).';
   if (keyboard) await telegram('sendMessage', { text, reply_markup: keyboard });
   else await say(text);

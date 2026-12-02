@@ -67,7 +67,8 @@ import { resolveSettings, SETTINGS_KEY } from './settings.mjs';
 import { createIncoming } from './incoming.mjs';
 import { createInteractions } from './interactions.mjs';
 import { createS3Objects } from './s3-objects.mjs';
-import { SCHEDULED_PREFIX } from './scheduled-tasks.mjs';
+import { FREQUENCIES, WEEKDAYS } from './recurrence.mjs';
+import { countScheduled, readScheduled } from './scheduled-tasks.mjs';
 import {
   createPinnedStatus,
   mergeStatus,
@@ -412,7 +413,9 @@ async function loadSettings() {
 async function statusBody() {
   const contextUsage = await session?.getContextUsage({ detail: 'summary' }).catch(() => null);
   const usage = await voice.speechUsage().catch(() => null);
-  const scheduled = (await objects.list(SCHEDULED_PREFIX).catch(() => [])).length;
+  const { oneOff: scheduled, series } = countScheduled(
+    await readScheduled(objects).catch(() => [])
+  );
   const figures = {
     model: settings.model,
     effort: settings.effort ?? null,
@@ -433,6 +436,7 @@ async function statusBody() {
     },
     timeZone: settings.timeZone,
     scheduled,
+    series,
   };
   let record;
   try {
@@ -706,9 +710,18 @@ async function gatedHandover(description, run) {
 /**
  * Tools the taint gate holds by name, besides hand_over / stop_worker / schedule_add (gated in their own handlers):
  * after web or log text in the same turn they run only on the owner's yes. By name, so a tool added later under one
- * of these names (memory_write, plan_write) is held too.
+ * of these names (memory_write, plan_write) is held too. schedule_update is not here: a series change waits for the
+ * owner's ✅ under its confirmation anyway (plan "Recurring scheduled tasks").
  */
-export const GATED_TOOLS = ['schedule_cancel', 'web', 'memory_write', 'plan_write'];
+export const GATED_TOOLS = [
+  'schedule_cancel',
+  'schedule_skip',
+  'schedule_pause',
+  'schedule_resume',
+  'web',
+  'memory_write',
+  'plan_write',
+];
 
 /** The tool definitions with GATED_TOOLS behind the taint gate (fast-lane-core.mjs createTaintGate). */
 export function gateTools(definitions, gate = taint) {
@@ -853,6 +866,9 @@ export function mcpServer() {
       ),
     toWorker: (task) =>
       handOver(task, "A change of the worker's own files asked in the fast lane."),
+    // A draft series or a change waiting: the handler sends the owner ✅ / ✖️ (the owner's press is what activates it;
+    // a tainted turn's confirmation says so)
+    announceSeries: (id) => commands.announceSeries(id, { tainted: taint.tainted() }),
   });
   /** A tool whose result is untrusted text: the turn is tainted once it returned. */
   const reads = (source, fn) => async (args) => {
@@ -963,18 +979,82 @@ export function mcpServer() {
       ),
       tool(
         'schedule_add',
-        'Schedule a one-off task / reminder: when = "YYYY-MM-DD HH:MM" in the owner\'s time zone.',
-        { when: z.string(), text: z.string(), zone: z.string().optional() },
+        'Schedule a task / reminder. One-off: when = "YYYY-MM-DD HH:MM" in the owner\'s time zone. Recurring: repeat (no `when`): freq daily | weekly | monthly | yearly (daily at most often), interval N, byWeekday for weekly, byMonthDay (1-31, -1 = last day) for monthly, time "HH:MM" (the owner\'s wall clock in the current working zone), start (default today), until / count. A recurring task is created as a draft: the owner gets the rule and the next dates with ✅ Створити, and it runs only after that press.',
+        {
+          when: z.string().optional(),
+          text: z.string(),
+          zone: z.string().optional(),
+          repeat: z
+            .object({
+              freq: z.enum(FREQUENCIES),
+              interval: z.number().int().optional(),
+              byWeekday: z.array(z.enum(WEEKDAYS)).optional(),
+              byMonthDay: z.number().int().optional(),
+              time: z.string(),
+              start: z.string().optional(),
+              until: z.string().optional(),
+              count: z.number().int().optional(),
+            })
+            .optional(),
+        },
+        // A series needs the owner's ✅ anyway (its confirmation says when the turn read web / log text), so only
+        // a one-off task goes through the taint gate
         wrap((args) =>
-          taint.guard(`нагадування ${args.when}: ${args.text}`, () => tools.scheduleAdd(args))
+          args.repeat
+            ? tools.scheduleAdd(args)
+            : taint.guard(`нагадування ${args.when}: ${args.text}`, () => tools.scheduleAdd(args))
         )
       ),
-      tool('schedule_list', "The owner's scheduled tasks.", {}, wrap(tools.scheduleList)),
+      tool(
+        'schedule_list',
+        "The owner's scheduled tasks: one-off tasks and recurring series (rule, state, next run).",
+        {},
+        wrap(tools.scheduleList)
+      ),
       tool(
         'schedule_cancel',
-        'Cancel a scheduled task by id.',
+        'Cancel a scheduled task or a whole recurring series by id.',
         { id: z.string() },
         wrap(tools.scheduleCancel)
+      ),
+      tool(
+        'schedule_update',
+        "Change a recurring series' text and / or rule (repeat: only the fields to change). The change waits for the owner's ✅ (sent by the handler); the series runs as before until then.",
+        {
+          id: z.string(),
+          text: z.string().optional(),
+          repeat: z
+            .object({
+              freq: z.enum(FREQUENCIES).optional(),
+              interval: z.number().int().optional(),
+              byWeekday: z.array(z.enum(WEEKDAYS)).optional(),
+              byMonthDay: z.number().int().optional(),
+              time: z.string().optional(),
+              start: z.string().optional(),
+              until: z.string().optional(),
+              count: z.number().int().optional(),
+            })
+            .optional(),
+        },
+        wrap(tools.scheduleUpdate)
+      ),
+      tool(
+        'schedule_skip',
+        'Skip only the next occurrence of a recurring series.',
+        { id: z.string() },
+        wrap(tools.scheduleSkip)
+      ),
+      tool(
+        'schedule_pause',
+        'Pause a recurring series (it keeps its rule; nothing runs until resumed).',
+        { id: z.string() },
+        wrap(tools.schedulePause)
+      ),
+      tool(
+        'schedule_resume',
+        'Resume a paused series from the next occurrence after now (paused ones are not caught up).',
+        { id: z.string() },
+        wrap(tools.scheduleResume)
       ),
       tool(
         'view_attachment',
@@ -1088,6 +1168,10 @@ export const EXPECTED_TOOLS = [
     'schedule_add',
     'schedule_list',
     'schedule_cancel',
+    'schedule_update',
+    'schedule_skip',
+    'schedule_pause',
+    'schedule_resume',
     'view_attachment',
     'stop_worker',
     'hand_over',
@@ -1710,6 +1794,17 @@ export async function handler(event, context = {}) {
     await pinned?.updateStatus().catch((error) => log('status refresh failed', error));
     timing('fast-lane-refresh-status', { ms: Date.now() - invoked });
     return { refreshed: true };
+  }
+  if (event?.action === 'confirm_series') {
+    // dev-bot found a draft series the worker wrote (schedule add --repeat): the owner gets its rule, the next dates
+    // and ✅ Створити / ✖️ Скасувати from here (the rule is rendered from the record, never from the worker's words)
+    await initChat();
+    await loadSettings();
+    const sent = await commands
+      .announceSeries(event.id)
+      .catch((error) => log('series confirmation failed', error));
+    timing('fast-lane-confirm-series', { ms: Date.now() - invoked });
+    return { announced: Boolean(sent) };
   }
   if (session && !sessionAlive) {
     // Its Claude Code process ended (while frozen or before): the next message starts a new one

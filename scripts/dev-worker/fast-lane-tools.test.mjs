@@ -345,19 +345,26 @@ test('stepSection: the failed step lines by its times; null without times', asyn
   assert.equal(stepSection(raw, { name: 'x' }), null);
 });
 
-test('gateTools: schedule_cancel, web, memory_write, plan_write wait for the owner after untrusted text', async () => {
+test('gateTools: schedule_cancel / skip / pause / resume, web, memory_write, plan_write wait for the owner after untrusted text', async () => {
   const { gateTools, GATED_TOOLS } = await import('./fast-lane.mjs');
-  assert.deepEqual(GATED_TOOLS, ['schedule_cancel', 'web', 'memory_write', 'plan_write']);
+  // schedule_update is not gated by name: a series change waits for the owner's ✅ under its confirmation anyway
+  assert.deepEqual(GATED_TOOLS, [
+    'schedule_cancel',
+    'schedule_skip',
+    'schedule_pause',
+    'schedule_resume',
+    'web',
+    'memory_write',
+    'plan_write',
+  ]);
   const ran = [];
-  const definitions = ['schedule_cancel', 'web', 'memory_write', 'plan_write', 'chat_log'].map(
-    (name) => ({
-      name,
-      handler: async () => {
-        ran.push(name);
-        return { content: [{ type: 'text', text: `${name} done` }] };
-      },
-    })
-  );
+  const definitions = [...GATED_TOOLS, 'chat_log'].map((name) => ({
+    name,
+    handler: async () => {
+      ran.push(name);
+      return { content: [{ type: 'text', text: `${name} done` }] };
+    },
+  }));
   let tainted = false;
   let answer = true;
   const asked = [];
@@ -380,7 +387,7 @@ test('gateTools: schedule_cancel, web, memory_write, plan_write wait for the own
     const out = await gated[name]({ id: '1' });
     assert.match(out.content[0].text, /Not done/);
   }
-  assert.equal(asked.length, 4);
+  assert.equal(asked.length, GATED_TOOLS.length);
   assert.deepEqual(ran, ['web']);
   // chat_log is not gated
   assert.match((await gated.chat_log({})).content[0].text, /chat_log done/);

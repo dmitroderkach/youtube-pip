@@ -4,10 +4,12 @@
  * Every tool reads; the only "action" is hand_over, which the handler turns into a task for the worker.
  *
  * The one write besides hand_over: the owner's scheduled tasks (state/scheduled/, scheduled-tasks.mjs), so a reminder
- * never needs the worker.
+ * never needs the worker. A recurring series is written as a draft and activated only by the owner's ✅ button
+ * (`announceSeries(id)` sends the confirmation: the handler, not the model).
  *
  * Built around injected clients so they can be tested without AWS or GitHub:
- *   s3: { get(key) -> string | null, list(prefix) -> string[], put(key, text), delete(key) }
+ *   s3: { get(key) -> string | null, list(prefix) -> string[], put(key, text), delete(key),
+ *         getObject(key) -> { text, etag } | null, putObject(key, text, { ifMatch }) } (s3-objects.mjs)
  *   github: (path) -> parsed JSON (GET https://api.github.com/<path>)
  *   githubText: (path) -> text (GET, redirects followed: a job's log)
  *   logs: { groups(prefix) -> string[], filter({ group, start, end, pattern, limit }) -> [{ timestamp, message }] }
@@ -16,10 +18,26 @@
  * Log text is untrusted data (the on-call rule): the tools return it clipped and marked as data.
  */
 
+import { describeRule } from './recurrence.mjs';
 import {
+  DEFAULT_TIME_ZONE,
+  MAX_SERIES,
   SCHEDULED_PREFIX,
+  changeSeries,
+  describeSeries,
   describeTask,
+  draftExpired,
+  isSeries,
+  localWhen,
   newScheduledTask,
+  newSeriesDraft,
+  pauseSeries,
+  readScheduled,
+  resumeSeries,
+  scheduledKey,
+  seriesInUse,
+  skipNext,
+  updateSeries,
   validTaskId,
 } from './scheduled-tasks.mjs';
 import { resolveSettings } from './settings.mjs';
@@ -266,8 +284,19 @@ export function createTools({
   now = () => Date.now(),
   workerAsleep = async () => false,
   toWorker,
+  announceSeries = async () => false,
 }) {
   const memoryPrefix = `${STATE_KEYS.MEMORY_PREFIX}${project}/`;
+
+  /** The owner's working time zone (state/settings.json shared.timeZone; the old meta.json as a fallback). */
+  async function ownerZone() {
+    try {
+      const [own, meta] = await Promise.all([s3.get(STATE_KEYS.SETTINGS), s3.get(STATE_KEYS.META)]);
+      return resolveSettings(JSON.parse(own ?? 'null'), JSON.parse(meta ?? 'null')).shared.timeZone;
+    } catch {
+      return DEFAULT_TIME_ZONE;
+    }
+  }
 
   /**
    * One of the worker's own files (memory, plans) written by the fast lane: directly while the worker sleeps
@@ -450,46 +479,103 @@ export function createTools({
       return trustedRef(at) ? content : `${DATA_NOTE(`${file} at ${at}`)}\n${content}`;
     },
 
-    /** A one-off scheduled task: "YYYY-MM-DD HH:MM" in the owner's working time zone (or the given zone). */
-    async scheduleAdd({ when, text, zone }) {
-      // The owner's working time zone (state/settings.json shared.timeZone; the old meta.json as a fallback)
-      let ownerZone = null;
-      try {
-        const [own, meta] = await Promise.all([
-          s3.get(STATE_KEYS.SETTINGS),
-          s3.get(STATE_KEYS.META),
-        ]);
-        ownerZone = resolveSettings(JSON.parse(own ?? 'null'), JSON.parse(meta ?? 'null')).shared
-          .timeZone;
-      } catch {
-        ownerZone = null;
+    /**
+     * A one-off scheduled task ("YYYY-MM-DD HH:MM" in the owner's working time zone, or the given zone), or with
+     * `repeat` a recurring series: written as a draft, and the owner gets the confirmation with ✅ / ✖️ from the
+     * handler (announceSeries); it runs only after the owner's ✅.
+     */
+    async scheduleAdd({ when, text, zone, repeat }) {
+      const owner = await ownerZone();
+      if (repeat) {
+        const records = await readScheduled(s3);
+        if (seriesInUse(records, now()) >= MAX_SERIES)
+          return `Not created: the owner already has ${MAX_SERIES} series (the limit); cancel one first.`;
+        const { record, error } = newSeriesDraft({ repeat, text }, { now: now(), zone: owner });
+        if (error) return `Not created: ${error}.`;
+        await s3.put(scheduledKey(record.id), JSON.stringify(record));
+        const shown = await announceSeries(record.id).catch(() => false);
+        return (
+          `Draft series ${record.id}: ${describeRule(record.repeat)} (${owner}). ` +
+          (shown
+            ? 'The owner got the confirmation with the rule, the next dates and the buttons ✅ Створити / ✖️ Скасувати; it runs only after ✅ (the draft is dropped after a day). Tell the owner in one line to check it and press ✅; do not repeat the rule at length.'
+            : 'The confirmation could not be sent now: the owner can confirm it in /scheduled (✅ Створити).')
+        );
       }
-      const { task, error } = newScheduledTask({ when, text, zone: zone || ownerZone });
+      const { task, error } = newScheduledTask({ when, text, zone: zone || owner });
       if (error) return `Not scheduled: ${error}.`;
       await s3.put(`${SCHEDULED_PREFIX}${task.id}.json`, JSON.stringify(task));
       return `Scheduled ${task.id}: ${describeTask(task)}`;
     },
 
     async scheduleList() {
-      const keys = (await s3.list(SCHEDULED_PREFIX)).filter((key) => key.endsWith('.json'));
-      if (!keys.length) return 'No scheduled tasks.';
-      const lines = [];
-      for (const key of keys.slice(0, LIMITS.LIST_ITEMS)) {
-        try {
-          lines.push(describeTask(JSON.parse((await s3.get(key)) ?? '{}')));
-        } catch {
-          lines.push(`${key}: unreadable`);
-        }
-      }
-      return lines.join('\n');
+      const records = await readScheduled(s3);
+      const zone = await ownerZone();
+      const shown = records.filter((record) =>
+        isSeries(record) ? !draftExpired(record, now()) : record.dueAt
+      );
+      if (!shown.length) return 'No scheduled tasks.';
+      return shown
+        .slice(0, LIMITS.LIST_ITEMS)
+        .map((record) => (isSeries(record) ? describeSeries(record, zone) : describeTask(record)))
+        .join('\n');
     },
 
+    /** Cancel a one-off task or a whole series. */
     async scheduleCancel({ id }) {
       const task = validTaskId(id);
       if (!task) return 'Invalid task id.';
       if (!(await s3.get(`${SCHEDULED_PREFIX}${task}.json`))) return `No scheduled task ${task}.`;
       await s3.delete(`${SCHEDULED_PREFIX}${task}.json`);
       return `Cancelled ${task}.`;
+    },
+
+    /**
+     * A change of a series' text and / or rule: kept as pending, and the owner gets ✅ Змінити / ✖️ Скасувати; the
+     * series runs as before until the owner's ✅.
+     */
+    async scheduleUpdate({ id, text, repeat }) {
+      const task = validTaskId(id);
+      if (!task) return 'Invalid task id.';
+      const zone = await ownerZone();
+      const result = await changeSeries(s3, task, (record) =>
+        updateSeries(record, { text, repeat }, now(), zone)
+      );
+      if (result.error) return `Not changed: ${result.error}.`;
+      const shown = await announceSeries(task).catch(() => false);
+      return shown
+        ? `The change of ${task} waits for the owner's ✅ (sent with the new rule and dates); the series runs as before until then.`
+        : `The change of ${task} waits for the owner's ✅ in /scheduled (the confirmation could not be sent now).`;
+    },
+
+    /** Skip the next occurrence of a series only. */
+    async scheduleSkip({ id }) {
+      const task = validTaskId(id);
+      if (!task) return 'Invalid task id.';
+      const zone = await ownerZone();
+      const result = await changeSeries(s3, task, (record) => {
+        const out = skipNext(record, now(), zone);
+        return out.finished ? { ...out, delete: true } : out;
+      });
+      if (result.error) return `Not skipped: ${result.error}.`;
+      if (result.deleted)
+        return `Skipped ${result.skipped}; no occurrence was left, so the series was removed.`;
+      return `Skipped ${result.skipped}; next ${result.record.dueAt} (${localWhen(result.record.dueAt, zone)} ${zone}).`;
+    },
+
+    async schedulePause({ id }) {
+      const task = validTaskId(id);
+      if (!task) return 'Invalid task id.';
+      const result = await changeSeries(s3, task, (record) => pauseSeries(record));
+      return result.error ? `Not paused: ${result.error}.` : `Paused ${task}.`;
+    },
+
+    async scheduleResume({ id }) {
+      const task = validTaskId(id);
+      if (!task) return 'Invalid task id.';
+      const zone = await ownerZone();
+      const result = await changeSeries(s3, task, (record) => resumeSeries(record, now(), zone));
+      if (result.error) return `Not resumed: ${result.error}.`;
+      return `Resumed ${task}; next ${result.record.dueAt} (${localWhen(result.record.dueAt, zone)} ${zone}).`;
     },
 
     /** The project's log groups (Lambdas, ECS tasks, CodeBuild projects). */

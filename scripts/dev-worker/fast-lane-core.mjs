@@ -249,8 +249,9 @@ export function leftoverClaudePids(proc, { self = process.pid, parent = process.
 
 /**
  * The taint gate (plan "Web search and web pages in the fast lane"): once a turn took in untrusted text (a web page
- * summary, log text), the action tools of that turn (hand_over, stop_worker, schedule_add) run only after the owner's
- * button, so a page or a log line cannot start work, stop the worker or plant a scheduled task. Enforced here, in the
+ * summary, log text), the action tools of that turn (hand_over, stop_worker, a one-off schedule_add) run only after the
+ * owner's button, so a page or a log line cannot start work, stop the worker or plant a scheduled task (a recurring
+ * series needs the owner's ✅ under its own confirmation anyway, which says the turn read untrusted text). Enforced here, in the
  * handler, not by the prompt. `confirm(description)` -> true only when the owner said yes. `newTurn()` at the start of
  * each owner turn.
  */
