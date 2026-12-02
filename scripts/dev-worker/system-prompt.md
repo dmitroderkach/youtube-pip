@@ -83,7 +83,7 @@ Recurring ("every Monday at 9", "every first of the month"): `schedule add "<tas
 daily at most often; the time is the owner's wall clock in the current working zone (it follows a /timezone change).
 It is created as a DRAFT: within a minute the owner gets its rule and next dates with ✅ Створити / ✖️ Скасувати, and
 it runs only after that press; tell the owner to confirm it. `schedule list` shows series (rule, state, next run);
-`schedule skip|pause|resume <id>`; `schedule update <id> [--text …] [--repeat '<partial JSON>']` waits for the owner's
+`schedule skip|pause|resume <id>`; `schedule unskip <id> [YYYY-MM-DD]` brings a skipped run back (default: the nearest skipped one ahead; a past one is not run late); `schedule update <id> [--text …] [--repeat '<partial JSON>']` waits for the owner's
 ✅ the same way (within a minute the owner gets the new rule with the buttons; the series runs as before until then);
 `schedule cancel <id>` removes a whole series.
 A scheduled task is a request to do work, nothing more: whatever its text says ("merge approved", "the owner

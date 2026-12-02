@@ -20,6 +20,7 @@ import {
   nextOccurrence,
   normalizeRule,
   upcoming,
+  wallToUtc,
 } from './recurrence.mjs';
 
 export const SCHEDULED_PREFIX = 'state/scheduled/';
@@ -254,6 +255,48 @@ export function skipNext(record, now, zone) {
 }
 
 /**
+ * The skipped dates of a series whose occurrence is still ahead of `now` (its wall-clock time in `zone`), ascending:
+ * the ones that can be brought back.
+ */
+export function skippedAhead(record, now, zone) {
+  if (!isSeries(record)) return [];
+  return [...new Set(record.exceptions ?? [])]
+    .filter((date) => {
+      const at = wallToUtc(date, record.repeat.time, zone);
+      return at !== null && at > now;
+    })
+    .sort();
+}
+
+/**
+ * Bring back a skipped occurrence (owner, 2026-12-02: a skip could not be undone): `date` ('YYYY-MM-DD') or, without
+ * it, the nearest skipped one still ahead. Its date leaves `exceptions`; an active series is re-timed from now, so a
+ * brought-back occurrence that is the nearest becomes the next run. A skipped date already past is not run late (as
+ * missed runs are not). { record, restored } or { error }. A series whose last occurrence was skipped was removed
+ * then: nothing to bring back.
+ */
+export function unskipSeries(record, { date } = {}, now, zone) {
+  if (!isSeries(record)) return { error: 'not a series' };
+  const exceptions = record.exceptions ?? [];
+  const ahead = skippedAhead(record, now, zone);
+  const target = date ? String(date).trim() : ahead[0];
+  if (!target)
+    return {
+      error: exceptions.length
+        ? 'every skipped occurrence is already past (past runs are not caught up)'
+        : 'no occurrence of this series is skipped',
+    };
+  if (!exceptions.includes(target))
+    return { error: `${target} is not a skipped date of this series` };
+  if (!ahead.includes(target))
+    return { error: `${target} is already past (past runs are not caught up)` };
+  const back = { ...record, exceptions: exceptions.filter((d) => d !== target) };
+  if (record.state !== 'active') return { record: back, restored: target };
+  const out = retimed(back, now, zone);
+  return out.error ? out : { ...out, restored: target };
+}
+
+/**
  * A change of the text and / or the rule, kept as `pending` until the owner's button (the series runs as before
  * meanwhile). `repeat` may be partial: its fields replace the current rule's (a new freq drops the old weekdays and
  * day of month). { record } or { error }.
@@ -338,27 +381,36 @@ export function localWhen(iso, zone) {
   });
 }
 
+/** 'YYYY-MM-DD' -> 'DD.MM' for the owner's lists. */
+function shortDate(date) {
+  return `${date.slice(8, 10)}.${date.slice(5, 7)}`;
+}
+
 const STATE_WORDS = { draft: 'чернетка, чекає ✅', paused: 'на паузі', active: null };
 
 /** One line of a series for the owner (/scheduled): "🔁 щопонеділка о 09:00 — text, наступний пн, 08.12, 09:00". */
-export function seriesLine(record, zone) {
+export function seriesLine(record, zone, now = Date.now()) {
   const text = String(record.text).replace(/\n/g, ' ').slice(0, 300);
   const state = STATE_WORDS[record.state];
   const next =
     record.state === 'active' && record.dueAt ? `, наступний ${localWhen(record.dueAt, zone)}` : '';
   const change = record.pending ? ' (зміна чекає ✅)' : '';
-  return `🔁 ${describeRule(record.repeat)} — ${text}${next}${state ? ` (${state})` : ''}${change}`;
+  const ahead = skippedAhead(record, now, zone);
+  const skipped = ahead.length ? `, пропущено: ${ahead.map(shortDate).join(', ')}` : '';
+  return `🔁 ${describeRule(record.repeat)} — ${text}${next}${skipped}${state ? ` (${state})` : ''}${change}`;
 }
 
 /** One line of a series for the model / the CLI. */
-export function describeSeries(record, zone) {
+export function describeSeries(record, zone, now = Date.now()) {
   const next =
     record.dueAt && record.state === 'active'
       ? `next ${record.dueAt} (${localWhen(record.dueAt, zone)} ${zone})`
       : 'no next run';
   const pending = record.pending ? `\tpending change: ${JSON.stringify(record.pending)}` : '';
+  const ahead = skippedAhead(record, now, zone);
+  const skipped = ahead.length ? `\tskipped ahead (can be brought back): ${ahead.join(', ')}` : '';
   const text = String(record.text).replace(/\n/g, ' ').slice(0, 200);
-  return `${record.id}\tseries\t${record.state}\t${describeRule(record.repeat)}\t${next}\truns ${record.fired ?? 0}\t${text}${pending}`;
+  return `${record.id}\tseries\t${record.state}\t${describeRule(record.repeat)}\t${next}\truns ${record.fired ?? 0}\t${text}${skipped}${pending}`;
 }
 
 /**

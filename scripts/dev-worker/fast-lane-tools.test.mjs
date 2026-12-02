@@ -351,6 +351,7 @@ test('gateTools: schedule_cancel / skip / pause / resume, web, memory_write, pla
   assert.deepEqual(GATED_TOOLS, [
     'schedule_cancel',
     'schedule_skip',
+    'schedule_unskip',
     'schedule_pause',
     'schedule_resume',
     'web',

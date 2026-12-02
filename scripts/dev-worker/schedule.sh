@@ -12,7 +12,8 @@
 #   schedule list                                             one-off tasks and series (rule, state, next run)
 #   schedule cancel <id>                                      a one-off task or a whole series
 #   schedule skip|pause|resume <id>                           a series: skip the next run only / pause / resume
-#   schedule update <id> [--text "<task>"] [--repeat '<partial repeat JSON>']   waits for the owner's ✅ in /scheduled
+#   schedule unskip <id> [YYYY-MM-DD]                         bring a skipped run back (default: the nearest ahead)
+#   schedule update <id> [--text "<task>"] [--repeat '<partial repeat JSON>']   waits for the owner's ✅ (sent to the chat)
 set -euo pipefail
 
 PREFIX="s3://${STATE_BUCKET:?}/state/scheduled"
@@ -50,7 +51,7 @@ case "${1:-}" in
       aws s3 cp - "${PREFIX}/${id}.json" --quiet
     echo "scheduled ${id}: ${due} UTC = ${when} ${zone}"
     ;;
-  list | skip | pause | resume | update)
+  list | skip | unskip | pause | resume | update)
     exec node "${CLI}" "$@"
     ;;
   cancel)

@@ -7,7 +7,7 @@
  * - Inline keyboards and callback data of the worker's buttons (questions, plan approval, permission prompts, /mode).
  */
 
-import { isSeries, seriesLine } from './scheduled-tasks.mjs';
+import { isSeries, seriesLine, skippedAhead } from './scheduled-tasks.mjs';
 
 /** Telegram allows 4096 characters per message; HTML tags count too, so keep a margin. */
 export const HTML_CHUNK_MAX = 3800;
@@ -581,15 +581,28 @@ export function scheduledOrder(tasks) {
 
 /**
  * The buttons of /scheduled: a cancel button per one-off task (`sch:<id>`); with `seriesButtons` (the fast lane,
- * which handles `series:` presses) a row per series: a draft ✅ / ✖️, a change waiting ✅ / ✖️, an active series ⏸ / ⏭ /
- * 🗑, a paused one ▶️ / 🗑. The worker (no series buttons) offers 🗑 for a series too (`sch:` deletes the record).
+ * which handles `series:` presses) rows per series: a draft ✅ / ✖️, a change waiting ✅ / ✖️, an active series
+ * "⏸ Пауза" / "⏭ Пропустити" and, on its own row, "🗑 Скасувати серію", a paused one "▶️ Продовжити" and the same
+ * cancel row. Every label says what the press does (owner, 2026-12-02: "🗑 Серію" deleted a series without saying
+ * so); the cancel row is separate so the labels fit a phone's width. The worker (no series buttons) offers the cancel
+ * button for a series too (`sch:` deletes the record).
  */
-export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
+export function scheduledKeyboard(
+  tasks,
+  { seriesButtons = false, timeZone = 'Europe/Warsaw', now = Date.now() } = {}
+) {
   return {
-    inline_keyboard: tasks.map((task, i) => {
+    inline_keyboard: tasks.flatMap((task, i) => {
       const n = i + 1;
       if (!isSeries(task) || !seriesButtons)
-        return [{ text: `🗑 Скасувати ${n}`, callback_data: callbackData('sch', task.id) }];
+        return [
+          [
+            {
+              text: isSeries(task) ? `🗑 Скасувати серію ${n}` : `🗑 Скасувати ${n}`,
+              callback_data: callbackData('sch', task.id),
+            },
+          ],
+        ];
       const button = (text, action) => ({
         text,
         callback_data: callbackData('series', task.id, action),
@@ -597,15 +610,20 @@ export function scheduledKeyboard(tasks, { seriesButtons = false } = {}) {
       // A draft or a change waiting: the line does not show what would be approved, so the confirm button sends the
       // full confirmation (its own ✅ carries the version shown); cancelling only reduces what runs
       if (task.state === 'draft')
-        return [button(`🔎 Створити ${n}`, 'show'), button(`✖️ Скасувати ${n}`, 'no')];
+        return [[button(`🔎 Створити ${n}`, 'show'), button(`✖️ Скасувати ${n}`, 'no')]];
       if (task.pending)
-        return [button(`🔎 Змінити ${n}`, 'show'), button(`✖️ Не змінювати ${n}`, 'upd-no')];
+        return [[button(`🔎 Змінити ${n}`, 'show'), button(`✖️ Не змінювати ${n}`, 'upd-no')]];
+      const cancel = [button(`🗑 Скасувати серію ${n}`, 'del')];
+      // A skipped occurrence still ahead can be brought back (the nearest one; the line lists them all)
+      const unskip = skippedAhead(task, now, timeZone).length
+        ? [[button(`↩️ Повернути пропуск ${n}`, 'unskip')]]
+        : [];
       if (task.state === 'paused')
-        return [button(`▶️ ${n}`, 'resume'), button(`🗑 Серію ${n}`, 'del')];
+        return [[button(`▶️ Продовжити ${n}`, 'resume')], ...unskip, cancel];
       return [
-        button(`⏸ ${n}`, 'pause'),
-        button(`⏭ Пропустити ${n}`, 'skip'),
-        button(`🗑 Серію ${n}`, 'del'),
+        [button(`⏸ Пауза ${n}`, 'pause'), button(`⏭ Пропустити ${n}`, 'skip')],
+        ...unskip,
+        cancel,
       ];
     }),
   };
@@ -736,5 +754,19 @@ export function timeZoneZoneKeyboard(choices) {
           callback_data: callbackData('tz', 'z', choice.timeZone),
         },
       ]),
+  };
+}
+
+/** The button under a skip message: brings that date back (`series:<id>:unskip:YYYYMMDD`). */
+export function unskipKeyboard(id, date) {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: '↩️ Повернути',
+          callback_data: callbackData('series', id, 'unskip', date.replace(/-/g, '')),
+        },
+      ],
+    ],
   };
 }

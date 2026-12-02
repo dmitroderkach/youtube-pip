@@ -25,6 +25,8 @@ import {
   seriesLine,
   seriesVersion,
   skipNext,
+  skippedAhead,
+  unskipSeries,
   updateSeries,
   validTaskId,
 } from './scheduled-tasks.mjs';
@@ -34,6 +36,7 @@ import {
   scheduledKeyboard,
   scheduledOrder,
   seriesConfirmKeyboard,
+  unskipKeyboard,
 } from './telegram-format.mjs';
 
 const WARSAW = 'Europe/Warsaw';
@@ -201,16 +204,27 @@ test('keyboards: series buttons by state, the confirmation, one-off cancel; the 
     )
   );
   assert.deepEqual(actions.at(-1), ['sch']);
-  assert.ok(actions.some((row) => row.join() === 'pause,skip,del'));
+  // An active series: pause and skip, then the cancel on its own row; a paused one: resume, then the cancel
+  const joined = actions.map((row) => row.join());
+  assert.ok(joined.join('|').includes('pause,skip|del'));
+  assert.ok(joined.join('|').includes('resume|del'));
   // A draft's confirm button in the list sends the full confirmation (with the versioned ✅), it does not activate
-  assert.ok(actions.some((row) => row.join() === 'show,no'));
-  assert.ok(actions.some((row) => row.join() === 'resume,del'));
-  // The worker: a series only has the cancel button
-  assert.ok(
-    scheduledKeyboard(tasks).inline_keyboard.every(
-      (row) => row.length === 1 && row[0].callback_data.startsWith('sch:')
-    )
-  );
+  assert.ok(joined.includes('show,no'));
+  // Every label says what it does (owner, 2026-12-02: a bare "🗑 Серію" deleted a series unexpectedly)
+  const labels = rows.flat().map((button) => button.text);
+  for (const word of ['Пауза', 'Продовжити', 'Пропустити', 'Скасувати серію']) {
+    assert.ok(
+      labels.some((label) => label.includes(word)),
+      word
+    );
+  }
+  for (const button of rows.flat().filter((b) => parseCallback(b.callback_data).value === 'del')) {
+    assert.match(button.text, /^🗑 Скасувати серію \d+$/);
+  }
+  // The worker: a series only has the cancel button, which says it cancels the series
+  const workerRows = scheduledKeyboard(tasks).inline_keyboard;
+  assert.ok(workerRows.every((row) => row.length === 1 && row[0].callback_data.startsWith('sch:')));
+  assert.ok(workerRows.some((row) => /^🗑 Скасувати серію \d+$/.test(row[0].text)));
   const confirm = seriesConfirmKeyboard(active.id, { update: true, version: 'abcdef0123' })
     .inline_keyboard[0];
   assert.deepEqual(
@@ -376,7 +390,7 @@ test('buttons: ✅ activates a draft, ✖️ deletes it; a stale draft is refuse
   assert.equal(json(client, key).state, 'active');
   await commands.handleCallback(9, { kind: 'series', id: record.id, value: 'skip' });
   assert.deepEqual(json(client, key).exceptions, ['2099-01-05']);
-  assert.ok(telegram.sent.some((m) => /Пропускаю повтор 2099-01-05/.test(m.text ?? '')));
+  assert.ok(telegram.sent.some((m) => /Пропускаю повтор 2099-01-05/.test(m.text ?? m.html ?? '')));
   await commands.handleCallback(9, { kind: 'series', id: record.id, value: 'del' });
   assert.equal(client.read(key), null);
 
@@ -528,4 +542,104 @@ test('schedule-cli: add a draft, list, skip, pause, resume, update (pending)', a
     /daily at most often/
   );
   await assert.rejects(cli(['skip', '../x'], { store: objects, now }), /invalid id/);
+});
+
+test('unskip: a skipped run comes back and is the next again; the nearest by default; past or unknown dates refused', () => {
+  const active = activateSeries(draft(), NOW, WARSAW).record;
+  // Skip twice (as in the owner's live test): Dec 7 and Dec 14
+  const once = skipNext(active, NOW, WARSAW).record;
+  const twice = skipNext(once, NOW, WARSAW).record;
+  assert.deepEqual(twice.exceptions, ['2026-12-07', '2026-12-14']);
+  assert.equal(twice.dueDate, '2026-12-21');
+  assert.deepEqual(skippedAhead(twice, NOW, WARSAW), ['2026-12-07', '2026-12-14']);
+  // No date: the nearest skipped one ahead comes back and is the next run again
+  const back = unskipSeries(twice, {}, NOW, WARSAW);
+  assert.equal(back.restored, '2026-12-07');
+  assert.deepEqual(back.record.exceptions, ['2026-12-14']);
+  assert.deepEqual(
+    [back.record.dueDate, back.record.dueAt],
+    ['2026-12-07', '2026-12-07T08:00:00Z']
+  );
+  // A given date
+  const second = unskipSeries(twice, { date: '2026-12-14' }, NOW, WARSAW);
+  assert.equal(second.restored, '2026-12-14');
+  assert.equal(second.record.dueDate, '2026-12-14');
+  // A skipped date already past is not run late
+  const later = Date.parse('2026-12-10T12:00:00Z');
+  assert.deepEqual(skippedAhead(twice, later, WARSAW), ['2026-12-14']);
+  assert.match(unskipSeries(twice, { date: '2026-12-07' }, later, WARSAW).error, /already past/);
+  assert.equal(unskipSeries(twice, {}, later, WARSAW).restored, '2026-12-14');
+  assert.match(
+    unskipSeries(twice, {}, Date.parse('2026-12-20T12:00:00Z'), WARSAW).error,
+    /every skipped occurrence is already past/
+  );
+  assert.match(
+    unskipSeries(active, {}, NOW, WARSAW).error,
+    /no occurrence of this series is skipped/
+  );
+  assert.match(
+    unskipSeries(twice, { date: '2026-12-08' }, NOW, WARSAW).error,
+    /not a skipped date/
+  );
+  // A paused series keeps its state; the date only leaves the exceptions
+  const paused = unskipSeries(pauseSeries(twice).record, {}, NOW, WARSAW);
+  assert.deepEqual([paused.record.state, paused.record.exceptions], ['paused', ['2026-12-14']]);
+  // The lists show the skipped dates ahead
+  assert.match(seriesLine(twice, WARSAW, NOW), /пропущено: 07\.12, 14\.12/);
+  assert.doesNotMatch(seriesLine(active, WARSAW, NOW), /пропущено/);
+});
+
+test('unskip buttons: under the skip message and in /scheduled; the tool and the CLI', async () => {
+  const record = activateSeries(futureDraft(), Date.now(), WARSAW).record;
+  const key = `state/scheduled/${record.id}.json`;
+  const { client, objects, telegram, commands } = lane({ [key]: JSON.stringify(record) });
+  // ⏭ in /scheduled: the skip message carries ↩️ for that date
+  await commands.handleCallback(9, { kind: 'series', id: record.id, value: 'skip' });
+  const skipMessage = telegram.sent.find((m) => /Пропускаю повтор 2099-01-05/.test(m.html ?? ''));
+  assert.ok(skipMessage);
+  const undo = skipMessage.markup.inline_keyboard[0][0];
+  assert.equal(undo.text, '↩️ Повернути');
+  assert.equal(undo.callback_data, `series:${record.id}:unskip:20990105`);
+  assert.ok(Buffer.byteLength(`f|${undo.callback_data}`) <= 64);
+  assert.deepEqual(unskipKeyboard(record.id, '2099-01-05'), skipMessage.markup);
+  assert.equal(json(client, key).dueDate, '2099-01-12');
+  // /scheduled offers ↩️ for the nearest skipped run ahead
+  const rows = scheduledKeyboard([json(client, key)], { seriesButtons: true, timeZone: WARSAW });
+  assert.deepEqual(
+    rows.inline_keyboard.map((row) => row.map((b) => parseCallback(b.callback_data).value)),
+    [['pause', 'skip'], ['unskip'], ['del']]
+  );
+  assert.equal(rows.inline_keyboard[1][0].text, '↩️ Повернути пропуск 1');
+  // Pressing ↩️ under the skip message brings it back
+  await commands.handleCallback(10, { kind: 'series', id: record.id, value: 'unskip:20990105' });
+  assert.match(
+    telegram.sent.at(-2)?.text ?? telegram.sent.at(-1).text,
+    /Повертаю повтор 2099-01-05/
+  );
+  assert.deepEqual([json(client, key).dueDate, json(client, key).exceptions], ['2099-01-05', []]);
+  // Without a skipped run ahead: no ↩️ row
+  assert.equal(
+    scheduledKeyboard([json(client, key)], { seriesButtons: true, timeZone: WARSAW })
+      .inline_keyboard.length,
+    2
+  );
+
+  // The tool (by words) and the CLI
+  const t = tools(objects);
+  await t.scheduleSkip({ id: record.id });
+  assert.match(await t.scheduleList({}), /skipped ahead \(can be brought back\): 2099-01-05/);
+  assert.match(
+    await t.scheduleUnskip({ id: record.id }),
+    /Brought back 2099-01-05; next 2099-01-05T08:00:00Z/
+  );
+  assert.match(
+    await t.scheduleUnskip({ id: record.id }),
+    /Not brought back: no occurrence of this series is skipped/
+  );
+  await t.scheduleSkip({ id: record.id });
+  const now = () => Date.now();
+  assert.match(
+    await cli(['unskip', record.id, '2099-01-05'], { store: objects, now }),
+    /brought back 2099-01-05; next 2099-01-05T08:00:00Z/
+  );
 });
