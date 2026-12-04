@@ -493,9 +493,10 @@ test("/background, /context, /agents from the worker's records in S3", async () 
   assert.deepEqual(running.toWorker.at(-1), {
     text: '/agents',
     start: false,
+    quiet: true,
     reason: 'показати субагентів (/agents)',
   });
-  // dev-bot announces the hand-over; the fast lane adds nothing of its own
+  // Quiet: dev-bot does not announce it (the worker's list follows at once); the fast lane adds nothing either
   assert.equal(running.telegram.sent.length, sentBefore);
   await running.commands.handleCommand('/context');
   const context = running.telegram.sent.at(-1).text;

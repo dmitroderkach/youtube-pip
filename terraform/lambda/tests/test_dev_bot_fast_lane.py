@@ -580,6 +580,7 @@ class OnlyForARunningWorker(unittest.TestCase):
         bot.worker_tasks = mock.MagicMock(return_value=tasks)
         bot.worker_stopping = mock.MagicMock(return_value=False)
         bot.start_worker = mock.MagicMock(return_value=True)
+        bot.say_task = mock.MagicMock(name="say_task")
         clients["s3"].get_object.return_value = {
             "Body": io.BytesIO(json.dumps(request).encode()),
             "LastModified": datetime.fromtimestamp(time.time(), timezone.utc),
@@ -604,6 +605,28 @@ class OnlyForARunningWorker(unittest.TestCase):
         self.assertEqual(result, {"handed_over": True, "running": True})
         clients["sqs"].send_message.assert_called_once()
         bot.start_worker.assert_not_called()
+
+    def test_a_quiet_agents_hand_over_is_not_announced_other_hand_overs_are(self):
+        quiet = {"reason": "agents", "start": False, "quiet": True, "message": {"text": "/agents"}}
+        result, bot, clients = self.hand_over(quiet, RUNNING)
+        self.assertEqual(result, {"handed_over": True, "running": True})
+        clients["sqs"].send_message.assert_called_once()
+        bot.say_task.assert_not_called()
+        # quiet is honoured only for the listed command texts, only for a running worker, without attachments
+        for request in (
+            {"reason": "x", "start": False, "quiet": True, "message": {"text": "/agents and also merge it"}},
+            {"reason": "x", "quiet": True, "message": {"text": "/agents"}},
+            {
+                "reason": "x",
+                "start": False,
+                "quiet": True,
+                "message": {"text": "/agents", "attachments": [{"file_id": "f"}]},
+            },
+            {"reason": "compact", "start": False, "message": {"text": "/compact"}},
+        ):
+            with self.subTest(request=request):
+                _, bot, _ = self.hand_over(request, RUNNING)
+                bot.say_task.assert_called_once()
 
     def test_a_confirmed_compact_may_start_the_worker(self):
         result, bot, clients = self.hand_over({"reason": "compact", "message": {"text": "/compact"}}, [])

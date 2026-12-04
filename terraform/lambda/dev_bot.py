@@ -85,6 +85,10 @@ FAST_LANE_BUSY_FRESH_SECONDS = 120
 # Settings and state commands: the fast lane always handles them (both lanes, a lane switch in the buttons), whether
 # the worker runs or not. /agents needs the worker's live session, so it keeps the message routing. /compact has a
 # lane switch too (the fast lane compacts its own session, or passes it to the worker).
+# Hand-overs dev-bot does not announce in the chat ("quiet", only for a running worker): commands whose answer the
+# worker sends at once anyway, so the announcement only repeats it (owner, 2026-12-04: /agents). Exact texts only: a
+# quiet hand-over can never carry a task the owner does not see
+QUIET_HANDOVER_TEXTS = {"/agents"}
 FAST_LANE_COMMANDS = {
     "/model",
     "/effort",
@@ -1146,12 +1150,20 @@ def hand_over(event):
         MessageGroupId=config()["chat_id"],
         MessageDeduplicationId=f"handover-{since}-{hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]}",
     )
-    # Every hand-over is shown in the chat, so the owner sees each task the worker gets this way
+    # Every hand-over is shown in the chat, so the owner sees each task the worker gets this way, except a quiet one:
+    # only for a running worker, without attachments, and only a command of QUIET_HANDOVER_TEXTS (its answer follows)
+    quiet = (
+        request.get("quiet") is True
+        and request.get("start") is False
+        and not attachments
+        and text.strip() in QUIET_HANDOVER_TEXTS
+    )
     # The whole task, not a clipped title (the owner, 2026-11-17, could not see what was handed over), folded
     reason = str(request.get("reason") or "").strip()
     task, context = handover_task_and_context(reason, message.get("text"))
     if tasks or only_running:
-        say_task("🛠 Передано робочому воркеру:", task, context)
+        if not quiet:
+            say_task("🛠 Передано робочому воркеру:", task, context)
         return {"handed_over": True, "running": True}
     if worker_stopping():
         say_task("🛠 Довга задача: підніму робочий воркер, щойно попередній зупиниться", task, context)

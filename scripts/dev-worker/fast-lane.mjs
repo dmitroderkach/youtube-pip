@@ -579,6 +579,8 @@ async function toWorker(body, date, reason) {
     if (body.control) request.control = body.control;
     if (body.interrupt === true) request.interrupt = true;
     if (body.start === false) request.start = false;
+    // A command whose answer the running worker sends at once (/agents): dev-bot does not announce the hand-over
+    if (body.quiet === true) request.quiet = true;
     await putObject(key, JSON.stringify(request), {
       ifNoneMatch: '*',
     });

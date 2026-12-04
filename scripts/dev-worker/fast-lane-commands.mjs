@@ -539,7 +539,8 @@ export function createFastLaneCommands({
     // Only for the running worker: dev-bot does not start one for it (start: false); dev-bot shows the hand-over.
     // toWorker answers a failure with a "Handing over failed" text (or throws)
     const handed = await toWorker(
-      { text: '/agents', start: false },
+      // quiet: dev-bot does not post "handed over" for it, the worker's list follows at once (owner, 2026-12-04)
+      { text: '/agents', start: false, quiet: true },
       'показати субагентів (/agents)'
     ).catch((error) => {
       log('/agents hand-over failed', error);
