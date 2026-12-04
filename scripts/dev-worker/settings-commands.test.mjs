@@ -70,7 +70,7 @@ const RUNNING = JSON.stringify({
 });
 const STOPPED = JSON.stringify({ worker: 'stopped', turnActive: false });
 
-function fastLane({ objects = {}, places = [] } = {}) {
+function fastLane({ objects = {}, places = [], toWorkerAnswer } = {}) {
   const store = memoryStore(objects);
   const telegram = recordingTelegram();
   const toWorker = [];
@@ -84,7 +84,10 @@ function fastLane({ objects = {}, places = [] } = {}) {
       voiceCommand: async (argument) => voiceCalls.push(['command', argument]),
       onVoiceButton: async (...args) => voiceCalls.push(['button', ...args]),
     },
-    toWorker: async (message, reason) => toWorker.push({ ...message, reason }),
+    toWorker: async (message, reason) => {
+      toWorker.push({ ...message, reason });
+      return toWorkerAnswer ?? 'Handed over';
+    },
     applyFastLane: async (value) => applied.push(value),
     searchPlaces: async () => places,
     download: async (key) => `/tmp/${key}`,
@@ -483,8 +486,17 @@ test("/background, /context, /agents from the worker's records in S3", async () 
   await running.commands.handleCommand('/background');
   assert.match(running.telegram.sent.at(-1).html, /1\. bash: Wait for CI \(з 18:00 UTC\)/);
   assert.equal(callbackOf(running.telegram.sent.at(-1).markup, 'Зупинити 1'), 'bgs:b7x2k');
+  // /agents goes to the running worker itself: its list has the switch buttons and the subagent view (forks too),
+  // which need its live session (regression: since all messages reach the fast lane, it only listed them)
+  const sentBefore = running.telegram.sent.length;
   await running.commands.handleCommand('/agents');
-  assert.match(running.telegram.sent.at(-1).text, /1\. Implement the fix/);
+  assert.deepEqual(running.toWorker.at(-1), {
+    text: '/agents',
+    start: false,
+    reason: 'показати субагентів (/agents)',
+  });
+  // dev-bot announces the hand-over; the fast lane adds nothing of its own
+  assert.equal(running.telegram.sent.length, sentBefore);
   await running.commands.handleCommand('/context');
   const context = running.telegram.sent.at(-1).text;
   assert.match(context, /5 год 12%/);
@@ -506,6 +518,27 @@ test("/background, /context, /agents from the worker's records in S3", async () 
   assert.match(sleeping.telegram.sent.at(-1).text, /спить; незавершені.*\n1\. npm test/);
   await sleeping.commands.handleCommand('/agents');
   assert.match(sleeping.telegram.sent.at(-1).text, /спить/);
+  // A sleeping worker is never started for /agents
+  assert.equal(sleeping.toWorker.length, 0);
+
+  // The hand-over failed: the list from the progress record, and how to retry
+  const failing = fastLane({
+    objects: {
+      'state/progress.json': JSON.stringify({
+        worker: 'running',
+        turnActive: false,
+        updatedAt: new Date().toISOString(),
+        agents: [{ description: 'Implement /autocompact', since: '2026-12-04T10:41:00Z' }],
+      }),
+    },
+    toWorkerAnswer:
+      'Handing over failed: tell the owner the working worker could not be reached and to send /up.',
+  });
+  await failing.commands.handleCommand('/agents');
+  assert.match(
+    failing.telegram.sent.at(-1).text,
+    /1\. Implement \/autocompact[\s\S]*Не вдалося передати/
+  );
 });
 
 test('/plans: newest first with buttons; a button sends the plan file', async () => {
