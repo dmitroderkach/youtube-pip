@@ -1,4 +1,5 @@
 import { workerLiveness } from './session-state.mjs';
+import { autoCompactState } from './settings.mjs';
 
 /**
  * The pinned status of the chat (shared by the worker and the fast lane, docs/DEV_WORKER.md "Pinned status", "Code
@@ -198,10 +199,13 @@ const pct = (value) => (typeof value === 'number' ? `${Math.round(value * 100)}%
  * The pinned status text of both lanes. Telegram's pinned bar shows only the start of the first line (~60 characters
  * on a phone), so the first line is a dense summary (worker state, mode and model, the fast lane's model, Claude's
  * windows, speech spend); the lanes and the shared lines follow. `modes`: telegram-format.mjs MODES.
+ * `autoCompactSet`: { worker, fastLane } the auto-compact windows set (state/settings.json resolved: the source of
+ * truth, as a lane's own figures can lag a change the other lane made); the windows in force come from each lane's
+ * own figures (its last getContextUsage).
  */
 export function renderStatus(
   record,
-  { timeZone = 'Europe/Warsaw', modes = {}, voiceModels = {} } = {}
+  { timeZone = 'Europe/Warsaw', modes = {}, voiceModels = {}, autoCompactSet = null } = {}
 ) {
   const time = (iso, withDay = false) =>
     iso
@@ -227,6 +231,7 @@ export function renderStatus(
   const ctx = (value) => (typeof value === 'number' ? ` · ctx ${Math.round(value)}%` : '');
   const summary =
     // The pinned bar shows only this line: both lanes' context is here, not only in the lines below
+    // (the auto-compact windows are on their own line below: this one stays as short as before)
     `${stateEmoji}${mode?.emoji ?? ''} ${worker.model ?? '?'}${ctx(worker.ctx)} · ⚡${fast.model ?? '?'}` +
     `${typeof fast.ctx === 'number' ? ` ctx ${Math.round(fast.ctx)}%` : ''} · ` +
     `5г ${pct(windows.five_hour?.utilization)} · тж ${pct(windows.seven_day?.utilization)}` +
@@ -240,11 +245,30 @@ export function renderStatus(
       stopped: `💤 спить з ${time(worker.since ?? worker.updatedAt)}`,
     }[worker.state] ?? '❔ стан невідомий';
   const voice = shared.voice;
+  // The window set per lane and the one in force; "(з наступної сесії: …)" while the set one waits for a new session
+  const setOf = (lane, name) =>
+    autoCompactSet && name in autoCompactSet ? autoCompactSet[name] : lane.autoCompactWindow;
+  const autoCompact = (lane, name) =>
+    autoCompactState(setOf(lane, name), {
+      inForce: lane.ctxWindow,
+      source: lane.ctxWindowSource,
+    }).text;
+  const showAutoCompact =
+    Boolean(autoCompactSet) ||
+    'autoCompactWindow' in worker ||
+    'autoCompactWindow' in fast ||
+    typeof worker.ctxWindow === 'number' ||
+    typeof fast.ctxWindow === 'number';
   return [
     summary,
     '',
     `🛠 Воркер: ${workerState} · режим ${worker.mode ?? '?'} · ${worker.model ?? '?'} · effort ${worker.effort ?? 'default'}${ctx(worker.ctx)}`,
     `⚡ Лямбда: ${fast.model ?? '?'} · effort ${fast.effort ?? 'default'}${ctx(fast.ctx)}${fast.lastAnswerAt ? ` · відповідь ${time(fast.lastAnswerAt)}` : ''}`,
+    ...(showAutoCompact
+      ? [
+          `🗜 Автокомпакт: воркер ${autoCompact(worker, 'worker')} · лямбда ${autoCompact(fast, 'fastLane')}`,
+        ]
+      : []),
     `📊 5 год ↻${reset('five_hour', false)} · тиждень ↻${reset('seven_day', true)}`,
     ...(voice
       ? [

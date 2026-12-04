@@ -3,7 +3,8 @@
  * starting with "/" never reaches Claude Code there (its built-in commands would answer). dev-bot keeps /up, /down,
  * /start; everything else is answered here, without waking the working worker:
  *
- * - per lane, with a lane switch (settings-commands.mjs, the same module the worker uses): /model, /effort, /mode;
+ * - per lane, with a lane switch (settings-commands.mjs, the same module the worker uses): /model, /effort,
+ *   /autocompact, /mode;
  * - shared settings (state/settings.json `shared`): /voice (voice.mjs, its writes come back through setShared),
  *   /timezone; a running worker gets the change as a control message;
  * - from S3: /scheduled (cancel buttons), /plans (the plan file), /status (the pinned status of both lanes),
@@ -48,7 +49,9 @@ import {
 import { createSettingsCommands } from './settings-commands.mjs';
 import {
   SETTINGS_KEY,
+  contextWindow,
   controlText,
+  formatWindow,
   resolveSettings,
   settingsUpdate,
   validControl,
@@ -81,7 +84,7 @@ export function parseCommand(text) {
 }
 
 const COMMAND_LIST =
-  '/model, /effort, /mode, /voice, /timezone, /scheduled, /plans, /status, /context, /background, /agents, /stop, /compact, /up, /down';
+  '/model, /effort, /autocompact, /mode, /voice, /timezone, /scheduled, /plans, /status, /context, /background, /agents, /stop, /compact, /up, /down';
 
 /**
  * The command handlers. Clients:
@@ -89,7 +92,8 @@ const COMMAND_LIST =
  *   store: { get, getJson, list, delete, updateJson } (s3-objects.mjs)
  *   voice: { voiceCommand(argument), onVoiceButton(messageId, id, value) } (its setting writes call setShared)
  *   toWorker(message, reason): a message to the worker's queue through dev-bot (starts it if it sleeps)
- *   applyFastLane({ model, effort }): the fast lane's live session takes a new setting
+ *   applyFastLane({ model, effort, autoCompactWindow }): the fast lane's live session takes a new setting
+ *   ownContext(): the fast lane's live session's getContextUsage (null without one): its auto-compact window in force
  *   searchPlaces(query): geocoding (timezone-search.mjs); download(key, name): a local copy of an S3 object
  *   refreshStatus(): the pinned status sent again and pinned (/status)
  *   compactOwn(instructions): the fast lane compacts its own live session (/compact, ⚡ Лямбда)
@@ -104,6 +108,7 @@ export function createFastLaneCommands({
   download,
   refreshStatus = async () => {},
   compactOwn = async () => {},
+  ownContext = async () => null,
   log = () => {},
 }) {
   const progress = () => store.getJson(PROGRESS_KEY).catch(() => null);
@@ -131,11 +136,32 @@ export function createFastLaneCommands({
       return true;
     },
     notifyOther: async (lane, patch) => {
+      // The auto-compact window is no control message (dev-bot's control keys are a gate list): the worker reads it
+      // from settings.json before its next turn, and Claude Code takes it at the worker's next start
+      if ('autoCompactWindow' in patch) return 'робочий воркер застосує з наступного старту';
       if (await workerRunning()) {
         await sendControl(patch);
         return 'передано робочому воркеру: застосує одразу';
       }
       return 'робочий воркер застосує при наступному старті';
+    },
+    windowInForce: async (lane) => {
+      if (lane === 'f') {
+        const own = await ownContext().catch(() => null);
+        if (own) return contextWindow(own);
+      }
+      // The other lane (or no live session here): its last figures in the pinned status record
+      const status = await store.getJson(STATUS_KEY).catch(() => null);
+      const figures = status?.[lane === 'f' ? 'fastLane' : 'worker'];
+      if (lane === 'w' && !['running', 'busy'].includes(workerLiveness(await progress())))
+        return null;
+      return typeof figures?.ctxWindow === 'number'
+        ? {
+            window: figures.ctxWindow,
+            source: figures.ctxWindowSource ?? null,
+            threshold: figures.ctxThreshold ?? null,
+          }
+        : null;
     },
   });
 
@@ -477,10 +503,19 @@ export function createFastLaneCommands({
       windows[name]
         ? `${label} ${Math.round(windows[name].utilization * 100)}% ↻${time(windows[name].resetsAt, withDay)}`
         : `${label} ?`;
-    const ctx = (lane) =>
-      typeof status[lane]?.ctx === 'number'
-        ? `ctx ${Math.round(status[lane].ctx)}% (на ${String(status[lane].updatedAt ?? '').slice(11, 16)} UTC)`
-        : 'ctx ?';
+    const ctx = (lane) => {
+      const figures = status[lane] ?? {};
+      const used =
+        typeof figures.ctx === 'number'
+          ? `ctx ${Math.round(figures.ctx)}% (на ${String(figures.updatedAt ?? '').slice(11, 16)} UTC)`
+          : 'ctx ?';
+      // The auto-compact window and where compaction starts (getContextUsage, as the lane last saw it)
+      const window =
+        typeof figures.ctxWindow === 'number'
+          ? ` · вікно ${formatWindow(figures.ctxWindow)}${typeof figures.ctxThreshold === 'number' ? `, стиснення з ~${formatWindow(figures.ctxThreshold)}` : ''}`
+          : '';
+      return `${used}${window}`;
+    };
     return telegram.say(
       [
         `📊 ${window('five_hour', '5 год', false)} · ${window('seven_day', 'тиждень', true)}`,

@@ -9,7 +9,11 @@
  * supportedModels() and setModel(); a background shell task in `background_tasks_changed`; a `rate_limit_event`
  * (soft: the plan may not send one); resume of the session from its transcript with CLAUDE_CODE_TRANSCRIPT_LOCAL_GC;
  * what the worker's /agents uses: a subagent's text streamed with agent_id (forwardSubagentText), getSubagentMessages(),
- * the end of a foreground subagent with the Agent tool's result, and `async_launched` for a background one.
+ * the end of a foreground subagent with the Agent tool's result, and `async_launched` for a background one;
+ * the auto-compact window (/autocompact): given at session start (`options.settings.autoCompactWindow`) it is the one
+ * getContextUsage reports (hard), also after a resume (hard), and a live `applyFlagSettings({ autoCompactWindow })`
+ * changes it and `null` returns to the default (soft: not on Claude Code 2.1.332, so the weekly update shows when it
+ * starts to work).
  */
 import { getSubagentMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -251,6 +255,64 @@ try {
   r.q.close();
 } catch (error) {
   check('session ran to the end', false, String(error.message ?? error).slice(0, 300));
+}
+
+// The auto-compact window (the worker starts with 1M, the owner's /autocompact changes it): short sessions of their own
+let compactSessionId = null;
+let a = null;
+try {
+  a = session({ ...options, settings: { autoCompactWindow: 150000 }, maxTurns: 1 });
+  await a.send('Reply with exactly: ok');
+  compactSessionId = a.seen.init?.session_id ?? null;
+  const started = await a.q.getContextUsage({ detail: 'summary' });
+  check(
+    'auto-compact window from options.settings at session start',
+    started?.rawMaxTokens === 150000 && started?.autocompactSource === 'settings',
+    `rawMaxTokens ${started?.rawMaxTokens}, source ${started?.autocompactSource}, threshold ${started?.autoCompactThreshold}`
+  );
+  await a.q.applyFlagSettings({ autoCompactWindow: 120000 });
+  const live = await a.q.getContextUsage({ detail: 'summary' });
+  check(
+    'auto-compact window changed live by applyFlagSettings',
+    live?.rawMaxTokens === 120000,
+    `rawMaxTokens ${live?.rawMaxTokens} (a new window applies from the next session until this passes)`,
+    true
+  );
+  await a.q.applyFlagSettings({ autoCompactWindow: null });
+  const reverted = await a.q.getContextUsage({ detail: 'summary' });
+  check(
+    'auto-compact window back to the default with null',
+    reverted?.autocompactSource !== 'settings' &&
+      ![120000, 150000].includes(reverted?.rawMaxTokens),
+    `rawMaxTokens ${reverted?.rawMaxTokens}, source ${reverted?.autocompactSource}`,
+    true
+  );
+} catch (error) {
+  check('auto-compact window session ran', false, String(error.message ?? error).slice(0, 300));
+} finally {
+  a?.q.close();
+}
+// The worker resumes its session at every start: the window given then holds for the resumed session
+let b = null;
+try {
+  if (!compactSessionId) throw new Error('no session id to resume');
+  b = session({
+    ...options,
+    resume: compactSessionId,
+    settings: { autoCompactWindow: 150000 },
+    maxTurns: 1,
+  });
+  await b.send('Reply with exactly: ok');
+  const resumed = await b.q.getContextUsage({ detail: 'summary' });
+  check(
+    'auto-compact window from options.settings after a resume',
+    resumed?.rawMaxTokens === 150000 && resumed?.autocompactSource === 'settings',
+    `rawMaxTokens ${resumed?.rawMaxTokens}, source ${resumed?.autocompactSource}`
+  );
+} catch (error) {
+  check('auto-compact window after a resume', false, String(error.message ?? error).slice(0, 300));
+} finally {
+  b?.q.close();
 }
 
 const failed = results.filter((r) => !r.ok && !r.soft);

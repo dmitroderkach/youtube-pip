@@ -63,7 +63,7 @@ import {
 } from './fast-lane-core.mjs';
 import { createFastLaneCommands, META_KEY, PROGRESS_KEY } from './fast-lane-commands.mjs';
 import { createUntrustedAnalysis, createWebResearch } from './fast-lane-web.mjs';
-import { resolveSettings, SETTINGS_KEY } from './settings.mjs';
+import { autoCompactOptions, contextWindow, resolveSettings, SETTINGS_KEY } from './settings.mjs';
 import { createIncoming } from './incoming.mjs';
 import { createInteractions } from './interactions.mjs';
 import { createS3Objects } from './s3-objects.mjs';
@@ -359,6 +359,8 @@ async function initChat() {
       searchPlaces,
       refreshStatus: () => pinned.updateStatus({ fresh: true }),
       compactOwn: (instructions) => compactOwn(instructions),
+      ownContext: async () =>
+        session && sessionAlive ? session.getContextUsage({ detail: 'summary' }) : null,
       download: async (key, name) => {
         const path = join(INBOX_DIR, name.replace(/[^\w.-]/g, '_'));
         writeFileSync(path, (await objects.get(key)) ?? '');
@@ -404,6 +406,8 @@ async function loadSettings() {
       voiceModel: resolved.shared.voiceModel,
     },
   };
+  // A window the worker's /autocompact set for this lane meanwhile: sent to the live session (next session otherwise)
+  await applyAutoCompact(settings.autoCompactWindow ?? null);
 }
 
 /**
@@ -416,10 +420,16 @@ async function statusBody() {
   const { oneOff: scheduled, series } = countScheduled(
     await readScheduled(objects).catch(() => [])
   );
+  const window = contextWindow(contextUsage);
   const figures = {
     model: settings.model,
     effort: settings.effort ?? null,
     ctx: contextUsage ? contextUsage.percentage : null,
+    // The auto-compact window set (null: auto) and the one in force in the live session (getContextUsage)
+    autoCompactWindow: settings.autoCompactWindow ?? null,
+    ctxWindow: window?.window ?? null,
+    ctxWindowSource: window?.source ?? null,
+    ctxThreshold: window?.threshold ?? null,
     lastAnswerAt,
     ...(lastHandoverAt ? { handoverAt: lastHandoverAt } : {}),
   };
@@ -459,7 +469,8 @@ async function statusBody() {
     stateStore.getJson(SETTINGS_KEY).catch(() => null),
     objects.getJson(META_KEY).catch(() => null),
   ]);
-  const stored = resolveSettings(own, meta).worker;
+  const resolved = resolveSettings(own, meta);
+  const stored = resolved.worker;
   record = {
     ...record,
     worker: workerView(record?.worker, {
@@ -472,18 +483,40 @@ async function statusBody() {
     timeZone: settings.timeZone,
     modes: MODES,
     voiceModels: VOICE_MODELS,
+    // The windows set, from settings.json (the source of truth: the worker's own figures lag a change made here)
+    autoCompactSet: {
+      worker: resolved.worker.autoCompactWindow,
+      fastLane: resolved.fastLane.autoCompactWindow,
+    },
   });
 }
 
-/** A new model / effort of the fast lane (its /model, /effort): the live session takes it for the next answer. */
-async function applyFastLane({ model, effort }) {
-  settings = { ...settings, model, effort };
+/**
+ * A new model / effort / auto-compact window of the fast lane (its /model, /effort, /autocompact): the live session
+ * takes model and effort for the next answer. The window is sent too, but Claude Code (SDK 0.3.332) takes it only at
+ * session start: it applies from the fast lane's next session (queryOptions).
+ */
+async function applyFastLane({ model, effort, autoCompactWindow = null }) {
+  settings = { ...settings, model, effort, autoCompactWindow };
   void pinned?.updateStatus();
   if (!session) return;
   await session.setModel(model).catch((error) => log('setModel failed', error));
   await session
     .applyFlagSettings({ effortLevel: effort ?? null })
     .catch((error) => log('applyFlagSettings failed', error));
+  await applyAutoCompact(autoCompactWindow);
+}
+
+/** The auto-compact window last sent to the live session (undefined: none yet). */
+let appliedAutoCompact;
+
+/** Send a changed auto-compact window to the live session (best effort; see applyFastLane). */
+async function applyAutoCompact(value) {
+  if (!session || !sessionAlive || value === appliedAutoCompact) return;
+  appliedAutoCompact = value;
+  await session
+    .applyFlagSettings({ autoCompactWindow: value ?? null })
+    .catch((error) => log('applyFlagSettings (autoCompactWindow) failed', error));
 }
 
 /** One line in the shared chat log (role fast-lane / owner), conditional write: the worker writes it too. */
@@ -1411,12 +1444,21 @@ async function canUseTool(toolName, input, options) {
  * The SDK options of the fast lane's session: no built-in tool but AskUserQuestion, only our in-process tools, no
  * settings files, no MCP servers from configuration, the environment given (childEnv).
  */
-export function queryOptions({ environment, resumeId, model, effort, ask = canUseTool }) {
+export function queryOptions({
+  environment,
+  resumeId,
+  model,
+  effort,
+  autoCompactWindow = null,
+  ask = canUseTool,
+}) {
   mkdirSync(WORK_DIR, { recursive: true });
   return {
     model,
     // null: the model's own effort (/effort default)
     ...(effort ? { effort } : {}),
+    // The auto-compact window (/autocompact): Claude Code takes it at session start; null: its own default
+    ...autoCompactOptions(autoCompactWindow),
     cwd: WORK_DIR,
     ...(resumeId ? { resume: resumeId } : {}),
     tools: BUILTIN_TOOLS,
@@ -1459,8 +1501,10 @@ async function startSession() {
       resumeId,
       model: settings.model,
       effort: settings.effort,
+      autoCompactWindow: settings.autoCompactWindow ?? null,
     }),
   });
+  appliedAutoCompact = settings.autoCompactWindow ?? null;
   sessionDone = consume()
     .catch(async (error) => {
       log('session failed', error);

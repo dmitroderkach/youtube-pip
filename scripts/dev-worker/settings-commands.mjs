@@ -1,5 +1,5 @@
 /**
- * `/model`, `/effort` and `/mode` for both lanes (plan "Fast lane for the dev chat", "Commands: who handles what"):
+ * `/model`, `/effort`, `/autocompact` and `/mode` for both lanes (plan "Fast lane for the dev chat", "Commands: who handles what"):
  * the same buttons in the fast lane and in the worker, with a lane switch (⚡ Лямбда / 🛠 Воркер). A change is written
  * to the lane's section of `state/settings.json` (settings.mjs); the host applies a change of its own lane to its live
  * session (`applyLive`) and tells the other lane about a change of its lane (`notifyOther`: the fast lane sends a
@@ -11,13 +11,23 @@
  *   telegram: { say, sayHtml, editHtml }; store: { getJson, updateJson } (s3-objects.mjs);
  *   readMeta(): the worker's meta.json (the old settings, a fallback);
  *   applyLive(lane, patch) -> false when the session refused it (nothing is written then);
- *   notifyOther(lane, patch) -> a line for the owner (e.g. "передано робочому воркеру").
+ *   notifyOther(lane, patch) -> a line for the owner (e.g. "передано робочому воркеру");
+ *   windowInForce(lane) -> { window, source, threshold } | null: the lane's auto-compact window in force now (its
+ *     session's getContextUsage, or the other lane's last figures), for /autocompact.
+ *
+ * `/autocompact` (plan "/autocompact command and the auto-compact window in the status"): the lane's auto-compact
+ * window (auto, 400K, 600K, 1M, or a value typed: 100K to 1M). Claude Code takes it at session start: the answer says
+ * when the window in force differs from the one set (it applies from the lane's next session).
  */
 import {
+  AUTO_COMPACT_CHOICES,
   LANE_SECTIONS,
   MODEL_CHOICES,
   SETTINGS_KEY,
+  autoCompactState,
   describeControl,
+  formatWindow,
+  parseAutoCompactWindow,
   resolveSettings,
   settingsUpdate,
   validModel,
@@ -26,6 +36,7 @@ import {
   EFFORT_LEVELS,
   LANES,
   MODES,
+  callbackData,
   effortKeyboard,
   escapeHtml,
   laneSwitchRow,
@@ -36,6 +47,12 @@ import {
 } from './telegram-format.mjs';
 
 /** The /mode message: the fast lane's row, then the worker's modes. */
+/** When a lane's new auto-compact window takes effect (Claude Code reads it at session start). */
+export const NEXT_SESSION = {
+  f: 'з наступної сесії Лямбди',
+  w: 'з наступного старту робочого воркера',
+};
+
 export const MODE_HEADER =
   '⚡ Лямбда: завжди лише читає (режимів не має).\n🛠 Режим робочого воркера:\n\n';
 
@@ -46,6 +63,7 @@ export function createSettingsCommands({
   readMeta = async () => null,
   applyLive = async () => true,
   notifyOther = async () => '',
+  windowInForce = async () => null,
   log = () => {},
 }) {
   async function current() {
@@ -75,6 +93,34 @@ export function createSettingsCommands({
     const keyboard = effortKeyboard(EFFORT_LEVELS, effort, { lane });
     keyboard.inline_keyboard.push(laneSwitchRow('effort', lane));
     return { html, keyboard };
+  }
+
+  /** The /autocompact message of a lane: the window set, the one in force, the buttons and the lane switch. */
+  async function autoCompactView(lane) {
+    const { autoCompactWindow: set } = await laneSettings(lane);
+    const live = await windowInForce(lane).catch(() => null);
+    const state = autoCompactState(set, { inForce: live?.window, source: live?.source });
+    const lines = [
+      `${LANES[lane].emoji} Автокомпакт (${LANES[lane].name}): <b>${escapeHtml(state.text)}</b>`,
+    ];
+    if (typeof live?.window === 'number')
+      lines.push(
+        `Діє зараз: вікно ${formatWindow(live.window)}` +
+          (typeof live.threshold === 'number'
+            ? `, стиснення з ~${formatWindow(live.threshold)}`
+            : '')
+      );
+    if (state.pending) lines.push(`<i>Нове значення застосується ${NEXT_SESSION[lane]}</i>`);
+    lines.push('<i>Або текстом: /autocompact auto | 400k | 600k | 1m (від 100k до 1m)</i>');
+    const row = AUTO_COMPACT_CHOICES.map((choice) => ({
+      text: `${choice.value === set ? '✅ ' : ''}${choice.value === null ? 'Авто' : formatWindow(choice.value)}`,
+      callback_data: callbackData('acw', choice.id, lane),
+    }));
+    return {
+      html: lines.join('\n'),
+      keyboard: { inline_keyboard: [row, laneSwitchRow('acw', lane)] },
+      pending: state.pending,
+    };
   }
 
   async function modeView() {
@@ -131,6 +177,27 @@ export function createSettingsCommands({
     if (ok) await confirm(host, patch, note);
   }
 
+  async function autoCompactCommand(argument) {
+    if (!argument) {
+      const { html, keyboard } = await autoCompactView(host);
+      return telegram.sayHtml(html, keyboard);
+    }
+    const parsed = parseAutoCompactWindow(argument);
+    if (parsed.error)
+      return telegram.say('ℹ️ /autocompact auto | 400k | 600k | 1m (вікно від 100k до 1m токенів)');
+    const patch = { autoCompactWindow: parsed.value };
+    const { ok, note } = await change(host, patch);
+    if (!ok) return;
+    // Claude Code takes the window at session start: say when the one set is not in force yet
+    const live = await windowInForce(host).catch(() => null);
+    const state = autoCompactState(parsed.value, { inForce: live?.window, source: live?.source });
+    await confirm(
+      host,
+      patch,
+      [note, state.pending ? `застосується ${NEXT_SESSION[host]}` : ''].filter(Boolean).join('; ')
+    );
+  }
+
   async function modeCommand(argument) {
     const mode = argument.toLowerCase();
     if (!mode) {
@@ -144,7 +211,12 @@ export function createSettingsCommands({
 
   /** `/model`, `/effort`, `/mode` [argument]; false for any other command. */
   async function handleCommand(name, argument = '') {
-    const handlers = { model: modelCommand, effort: effortCommand, mode: modeCommand };
+    const handlers = {
+      model: modelCommand,
+      effort: effortCommand,
+      autocompact: autoCompactCommand,
+      mode: modeCommand,
+    };
     if (!handlers[name]) return false;
     await handlers[name](String(argument ?? '').trim());
     return true;
@@ -170,6 +242,18 @@ export function createSettingsCommands({
         note ? `${html}\n\n<i>${escapeHtml(note)}</i>` : html,
         keyboard
       );
+      return true;
+    }
+    if (kind === 'acw') {
+      // `acw:<auto|400k|600k|1m|show>:<lane>`
+      const lane = laneOf(value);
+      const choice = AUTO_COMPACT_CHOICES.find((item) => item.id === id);
+      let note = '';
+      if (choice) ({ note } = await change(lane, { autoCompactWindow: choice.value }));
+      const { html, keyboard, pending } = await autoCompactView(lane);
+      // The view already says when it applies: the other lane's note would say it a second time
+      const extra = note && !pending ? `\n\n<i>${escapeHtml(note)}</i>` : '';
+      await telegram.editHtml(messageId, `${html}${extra}`, keyboard);
       return true;
     }
     if (kind === 'mode') {
