@@ -83,7 +83,8 @@ FAST_LANE_BUSY_KEY = "fast-lane/busy.json"
 # An older marker is left over (the fast lane died or timed out): not busy
 FAST_LANE_BUSY_FRESH_SECONDS = 120
 # Settings and state commands: the fast lane always handles them (both lanes, a lane switch in the buttons), whether
-# the worker runs or not. /agents needs the worker's live session, so it keeps the message routing. /compact has a
+# the worker runs or not. /agents needs the worker's live session: dev-bot gives it to a running worker directly
+# (agents_command) and answers it itself otherwise. /compact has a
 # lane switch too (the fast lane compacts its own session, or passes it to the worker).
 FAST_LANE_COMMANDS = {
     "/model",
@@ -555,6 +556,22 @@ def forward(message, text, attachments):
         say("📥 Отримав, передам, щойно підніметься")
 
 
+def agents_command(message, text, attachments):
+    """`/agents` (owner, 2026-12-04): the subagent list with its switch buttons and the subagent view need the worker's
+    live session, so a running worker gets the command straight into its queue (not through the fast lane, and without
+    a "handed over" line: its list follows at once); with no running worker dev-bot answers itself (no subagents).
+    Never starts a worker."""
+    if any(t["lastStatus"] == "RUNNING" for t in worker_tasks()):
+        sqs.send_message(
+            QueueUrl=QUEUE_URL,
+            MessageBody=json.dumps(message_body(message, text, attachments)),
+            MessageGroupId=str(message["chat"]["id"]),
+            MessageDeduplicationId=str(message["message_id"]),
+        )
+        return
+    say("🤖 Робочий воркер не запущений: субагентів немає")
+
+
 def gate_problem(record, message):
     """Why the pressed message must not start anything (None when it is the recorded request, as it was sent)."""
     if not record:
@@ -741,6 +758,8 @@ def telegram_update(event):
             "/compact — стиснути контекст, /context — ліміти, /background — фонові задачі, /voice — голос, "
             "/timezone — таймзона, /scheduled — заплановані задачі, /status — закріпити статус."
         )
+    elif command == "/agents":
+        agents_command(message, text, attachments)
     elif command in FAST_LANE_COMMANDS and FAST_LANE_FUNCTION:
         # Settings and state commands: the fast lane, even while the worker runs (it changes either lane's settings)
         to_fast_lane(

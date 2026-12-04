@@ -390,12 +390,15 @@ class FastLaneCommands(unittest.TestCase):
                 clients["lambda"].invoke.assert_called_once()
                 bot.worker_routing_state.assert_not_called()
 
-    def test_agents_is_routed_like_a_message_to_the_fast_lane(self):
-        # Not a fast lane command, but a running worker's messages go to the fast lane anyway (it reads the worker's
-        # subagents from its progress record)
-        for tasks, busy in ((RUNNING, False), ([], False), (RUNNING, True)):
+    def test_agents_goes_straight_to_a_running_worker_never_to_the_fast_lane(self):
+        # The subagent view needs the worker's live session (owner, 2026-12-04): a running worker gets /agents directly,
+        # free or busy; without one dev-bot answers itself and starts nothing
+        for tasks, busy, expected in ((RUNNING, False, "worker-queue"), (RUNNING, True, "worker-queue"), ([], False, None)):
             with self.subTest(tasks=tasks, busy=busy):
-                self.assertEqual(self.routed("/agents", tasks, busy=busy)[0], "fast-lane-queue")
+                queue, bot, clients = self.routed("/agents", tasks, busy=busy)
+                self.assertEqual(queue, expected)
+                clients["lambda"].invoke.assert_not_called()
+                bot.start_worker.assert_not_called()
 
     def test_without_the_fast_lane_commands_go_to_the_worker(self):
         queue, _bot, clients = self.routed("/model", RUNNING, fast_lane=False)
@@ -698,3 +701,43 @@ class MarkStoppedAndRefresh(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentsCommand(unittest.TestCase):
+    """/agents: straight to a running worker (never through the fast lane, no "handed over" line), else dev-bot's own
+    answer; never starts a worker."""
+
+    def webhook(self, bot, text):
+        bot.config = mock.MagicMock(return_value={"chat_id": "42", "webhook_secret": "s"})
+        update = {"update_id": 1, "message": {**MESSAGE, "text": text}}
+        event = {
+            "headers": {"x-telegram-bot-api-secret-token": "s"},
+            "body": json.dumps(update),
+        }
+        return bot.handler(event, None)
+
+    def test_a_running_worker_gets_it_directly(self):
+        for text in ("/agents", "/agents@youtube_pip_bot"):
+            with self.subTest(text=text):
+                bot, clients = load_dev_bot()
+                bot.worker_tasks = mock.MagicMock(return_value=RUNNING)
+                bot.say_task = mock.MagicMock(name="say_task")
+                self.webhook(bot, text)
+                sent = clients["sqs"].send_message.call_args.kwargs
+                self.assertEqual(sent["QueueUrl"], "worker-queue")
+                self.assertEqual(json.loads(sent["MessageBody"])["text"], text)
+                clients["lambda"].invoke.assert_not_called()
+                bot.say.assert_not_called()
+                bot.say_task.assert_not_called()
+
+    def test_without_a_running_worker_dev_bot_answers_and_starts_nothing(self):
+        for tasks in ([], [{"lastStatus": "PROVISIONING", "arn": "t"}]):
+            with self.subTest(tasks=tasks):
+                bot, clients = load_dev_bot()
+                bot.worker_tasks = mock.MagicMock(return_value=tasks)
+                bot.start_worker = mock.MagicMock()
+                self.webhook(bot, "/agents")
+                clients["sqs"].send_message.assert_not_called()
+                clients["lambda"].invoke.assert_not_called()
+                bot.start_worker.assert_not_called()
+                self.assertIn("субагентів немає", bot.say.call_args.args[0])
