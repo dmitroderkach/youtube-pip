@@ -76,16 +76,25 @@ export function formatWindow(tokens) {
 /**
  * The auto-compact window of a lane for the owner: the value set ("1M", "авто"), the window in force when known
  * (`inForce`, `source`: getContextUsage rawMaxTokens / autocompactSource) and whether the set one waits for the next
- * session ({ text, pending }). "авто (400K)": auto and what Claude Code chose; "1M (з наступної сесії: 400K)".
+ * session ({ text, pending }). Claude Code uses min(the model's window, the value set): a set value is in force when
+ * the session took it from settings (source "settings") and the window is no larger, also on a model with a smaller
+ * window (haiku's 200K under 400K set; "400K (діє 200K)"). Auto is in force when the window is not from settings.
+ * "авто (400K)": auto and what Claude Code chose; "1M (з наступної сесії: 400K)": the session still runs with 1M.
  */
 export function autoCompactState(set, { inForce = null, source = null } = {}) {
-  const setText = set === null || set === undefined ? 'авто' : formatWindow(set);
+  const auto = set === null || set === undefined;
+  const setText = auto ? 'авто' : formatWindow(set);
   if (typeof inForce !== 'number') return { text: setText, pending: false };
-  // Auto shows Claude Code's own window; a window still set from settings (source "settings") is the old value
-  const pending = set === null || set === undefined ? source === 'settings' : inForce !== set;
-  if (pending) return { text: `${formatWindow(inForce)} (з наступної сесії: ${setText})`, pending };
+  let applied;
+  if (auto) applied = source !== 'settings';
+  // Without a source (figures of an older image): only an exact match counts
+  else if (source === null || source === undefined) applied = inForce === set;
+  else applied = source === 'settings' && inForce <= set;
+  if (!applied)
+    return { text: `${formatWindow(inForce)} (з наступної сесії: ${setText})`, pending: true };
+  if (auto) return { text: `авто (${formatWindow(inForce)})`, pending: false };
   return {
-    text: set === null || set === undefined ? `авто (${formatWindow(inForce)})` : setText,
+    text: inForce < set ? `${setText} (діє ${formatWindow(inForce)})` : setText,
     pending: false,
   };
 }
@@ -119,6 +128,17 @@ export function changedAutoCompact(file, current) {
     return undefined;
   const value = validAutoCompactWindow(worker.autoCompactWindow);
   return value === undefined || value === current ? undefined : value;
+}
+
+/**
+ * The worker's auto-compact window as its settings section carries it to settings.json: only an explicit choice
+ * (the key in meta.json, from settings.json or its own /autocompact), never the default, so "not set" stays the code's
+ * default and a later default change reaches existing installs. {} or { autoCompactWindow }.
+ */
+export function explicitAutoCompact(meta) {
+  if (!meta || !Object.prototype.hasOwnProperty.call(meta, 'autoCompactWindow')) return {};
+  const valid = validAutoCompactWindow(meta.autoCompactWindow);
+  return valid === undefined ? {} : { autoCompactWindow: valid };
 }
 
 /** Lanes in callback data and in settings.json. */
@@ -169,12 +189,10 @@ export function resolveSettings(settings, meta, { workerModel = WORKER_DEFAULT_M
       model: pick(worker, 'model', meta?.model) ?? workerModel,
       effort: pick(worker, 'effort', meta?.effort ?? null) ?? null,
       mode: MODES[mode] ? mode : DEFAULT_MODE,
+      // Only settings.json: a window not set there is the code's default (never written), so a later default
+      // change reaches existing installs; only the owner's /autocompact choice is stored
       autoCompactWindow: window(
-        pick(
-          worker,
-          'autoCompactWindow',
-          pick(meta, 'autoCompactWindow', AUTO_COMPACT_DEFAULTS.worker)
-        ),
+        pick(worker, 'autoCompactWindow', AUTO_COMPACT_DEFAULTS.worker),
         AUTO_COMPACT_DEFAULTS.worker
       ),
     },

@@ -119,6 +119,7 @@ export function createSettingsCommands({
     return {
       html: lines.join('\n'),
       keyboard: { inline_keyboard: [row, laneSwitchRow('acw', lane)] },
+      pending: state.pending,
     };
   }
 
@@ -249,12 +250,10 @@ export function createSettingsCommands({
       const choice = AUTO_COMPACT_CHOICES.find((item) => item.id === id);
       let note = '';
       if (choice) ({ note } = await change(lane, { autoCompactWindow: choice.value }));
-      const { html, keyboard } = await autoCompactView(lane);
-      await telegram.editHtml(
-        messageId,
-        note ? `${html}\n\n<i>${escapeHtml(note)}</i>` : html,
-        keyboard
-      );
+      const { html, keyboard, pending } = await autoCompactView(lane);
+      // The view already says when it applies: the other lane's note would say it a second time
+      const extra = note && !pending ? `\n\n<i>${escapeHtml(note)}</i>` : '';
+      await telegram.editHtml(messageId, `${html}${extra}`, keyboard);
       return true;
     }
     if (kind === 'mode') {

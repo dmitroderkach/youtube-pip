@@ -71,10 +71,10 @@ import {
   changedSettings,
   contextWindow,
   describeControl,
+  explicitAutoCompact,
   formatWindow,
   resolveSettings,
   splitControl,
-  validAutoCompactWindow,
 } from './settings.mjs';
 import { createSettingsCommands } from './settings-commands.mjs';
 import { compactResultText, createCompactCommand } from './compact-command.mjs';
@@ -623,7 +623,8 @@ function settingsSections() {
       model: modelName(),
       effort: meta?.effort ?? null,
       mode: currentMode(),
-      autoCompactWindow: workerAutoCompact(),
+      // Only an explicit choice (/autocompact): the default is never written to settings.json
+      ...explicitAutoCompact(meta),
     },
     shared,
   };
@@ -634,10 +635,10 @@ function settingsSections() {
  * settings.json `worker.autoCompactWindow`, 1M when none was set (the owner's decision, 2026-12-04).
  */
 function workerAutoCompact() {
-  if (!meta || !Object.prototype.hasOwnProperty.call(meta, 'autoCompactWindow'))
-    return AUTO_COMPACT_DEFAULTS.worker;
-  const valid = validAutoCompactWindow(meta.autoCompactWindow);
-  return valid === undefined ? AUTO_COMPACT_DEFAULTS.worker : valid;
+  const explicit = explicitAutoCompact(meta);
+  return 'autoCompactWindow' in explicit
+    ? explicit.autoCompactWindow
+    : AUTO_COMPACT_DEFAULTS.worker;
 }
 
 /** The sections as this worker last wrote or read them: only keys that differ from these are written. */
@@ -685,8 +686,10 @@ async function loadSettingsFile() {
     model: worker.model,
     mode: worker.mode,
     timeZone: shared.timeZone,
-    autoCompactWindow: worker.autoCompactWindow,
   };
+  // The auto-compact window only when the owner set one (settings.json); not set: the code's default, not written
+  delete meta.autoCompactWindow;
+  Object.assign(meta, explicitAutoCompact(file?.worker));
   if (worker.effort) meta.effort = worker.effort;
   else delete meta.effort;
   for (const key of ['voiceMode', 'voiceName', 'voiceModel'])
@@ -1537,10 +1540,22 @@ async function statusBody({ sleeping }) {
   // The pinned message either lane made last (meta.json's id until the record has one)
   pinnedIds.statusMessageId =
     record?.statusMessageId ?? pinnedIds.statusMessageId ?? meta?.statusMessageId ?? null;
+  // The auto-compact windows set, from settings.json (the source of truth: a change the fast lane made reaches
+  // this worker's meta only before its next turn)
+  const file = await stateObjects.getJson(SETTINGS_KEY).catch(() => undefined);
+  const set = file === undefined ? null : resolveSettings(file, null, { workerModel: MODEL });
   return renderStatus(record, {
     timeZone: ownerTimeZone(),
     modes: MODES,
     voiceModels: VOICE_MODELS,
+    ...(set
+      ? {
+          autoCompactSet: {
+            worker: set.worker.autoCompactWindow,
+            fastLane: set.fastLane.autoCompactWindow,
+          },
+        }
+      : {}),
   });
 }
 

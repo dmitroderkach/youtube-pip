@@ -18,6 +18,7 @@ import {
   contextWindow,
   controlText,
   describeControl,
+  explicitAutoCompact,
   formatWindow,
   parseAutoCompactWindow,
   resolveSettings,
@@ -137,8 +138,11 @@ test('defaults: the worker 1M, the fast lane auto; a stored null is auto, an inv
     resolveSettings({ worker: { autoCompactWindow: 5 } }, null).worker.autoCompactWindow,
     1000000
   );
-  // The worker's old meta.json copy is the fallback, as for its other settings
-  assert.equal(resolveSettings({}, { autoCompactWindow: 400000 }).worker.autoCompactWindow, 400000);
+  // Only settings.json counts: not set there is the code's default (meta.json is no fallback for it)
+  assert.equal(
+    resolveSettings({}, { autoCompactWindow: 400000 }).worker.autoCompactWindow,
+    1000000
+  );
 });
 
 test('the session options: flag settings at start, none for auto', () => {
@@ -182,6 +186,39 @@ test('window in force and the owner text: auto shows what Claude Code chose; a s
   });
   assert.deepEqual(autoCompactState(600000), { text: '600K', pending: false });
   assert.deepEqual(autoCompactState(null), { text: 'авто', pending: false });
+});
+
+test('in force with min(model window, set): a smaller model window under the value set is applied, not pending', () => {
+  // haiku's 200K under 400K set, the worker's 1M on a model without 1M: taken from settings, no larger than set
+  assert.deepEqual(autoCompactState(400000, { inForce: 200000, source: 'settings' }), {
+    text: '400K (діє 200K)',
+    pending: false,
+  });
+  assert.deepEqual(autoCompactState(1000000, { inForce: 200000, source: 'settings' }), {
+    text: '1M (діє 200K)',
+    pending: false,
+  });
+  // A larger window from settings is the old value; the model's default while a value is set: not taken yet
+  assert.equal(autoCompactState(400000, { inForce: 600000, source: 'settings' }).pending, true);
+  assert.equal(
+    autoCompactState(400000, { inForce: 200000, source: 'model-default' }).pending,
+    true
+  );
+  // Nothing set: in force when the window is the model's default
+  assert.equal(autoCompactState(null, { inForce: 200000, source: 'model-default' }).pending, false);
+  // Figures without a source (an older image): only an exact match
+  assert.equal(autoCompactState(400000, { inForce: 400000 }).pending, false);
+  assert.equal(autoCompactState(400000, { inForce: 200000 }).pending, true);
+});
+
+test("the worker's settings section: only an explicit window, never the default", () => {
+  assert.deepEqual(explicitAutoCompact({ model: 'opus' }), {});
+  assert.deepEqual(explicitAutoCompact(null), {});
+  assert.deepEqual(explicitAutoCompact({ autoCompactWindow: 400000 }), {
+    autoCompactWindow: 400000,
+  });
+  assert.deepEqual(explicitAutoCompact({ autoCompactWindow: null }), { autoCompactWindow: null });
+  assert.deepEqual(explicitAutoCompact({ autoCompactWindow: 'big' }), {});
 });
 
 test('as a setting line: the command text and the description; no control message key (dev-bot gate)', () => {
@@ -249,7 +286,10 @@ test("fast lane /autocompact for the worker: settings.json only (no control mess
   await press(lane, '400K');
   assert.deepEqual(lane.store.json(SETTINGS).worker, { autoCompactWindow: 400000 });
   assert.equal(lane.toWorker.length, 0);
-  assert.match(lane.telegram.sent.at(-1).html, /робочий воркер застосує з наступного старту/);
+  // The notice once: the view says it, so the other lane's note is not added
+  const notice = lane.telegram.sent.at(-1).html;
+  assert.equal(notice.match(/застосується з наступного старту робочого воркера/g)?.length, 1);
+  assert.doesNotMatch(notice, /робочий воркер застосує з наступного старту/);
   assert.match(lane.telegram.sent.at(-1).html, /1M \(з наступної сесії: 400K\)/);
 });
 
@@ -288,7 +328,7 @@ test('worker /autocompact: the same module; its lane applied live, the fast lane
 
 // ---------------------------------------------------------------------------------------------- status, /context
 
-test('pinned status: the window next to each lane context; the auto-compact line with what waits', () => {
+test('pinned status: the auto-compact line (set from settings.json, in force from each lane); the first line unchanged', () => {
   const record = {
     worker: {
       state: 'running',
@@ -309,12 +349,11 @@ test('pinned status: the window next to each lane context; the auto-compact line
     shared: {},
   };
   const text = renderStatus(record, { modes: {} });
-  const [first] = text.split('\n');
-  assert.match(first, /opus · ctx 41%·1M · ⚡sonnet ctx 9%·400K · 5г/);
   assert.match(text, /🗜 Автокомпакт: воркер 1M · лямбда авто \(400K\)/);
-  record.worker.autoCompactWindow = 400000;
+  // The fast lane changed the worker's window: settings.json says 400K while the worker's own figures still say 1M
+  const set = { worker: 400000, fastLane: null };
   assert.match(
-    renderStatus(record, { modes: {} }),
+    renderStatus(record, { modes: {}, autoCompactSet: set }),
     /🗜 Автокомпакт: воркер 1M \(з наступної сесії: 400K\) · лямбда авто \(400K\)/
   );
   // A sleeping worker (no window in force): the value set only; no figures at all: no line
@@ -323,6 +362,40 @@ test('pinned status: the window next to each lane context; the auto-compact line
     /🗜 Автокомпакт: воркер 1M · лямбда авто/
   );
   assert.doesNotMatch(renderStatus({ worker: {}, fastLane: {} }), /Автокомпакт/);
+  assert.match(
+    renderStatus(
+      { worker: {}, fastLane: {} },
+      { autoCompactSet: { worker: 1000000, fastLane: null } }
+    ),
+    /🗜 Автокомпакт: воркер 1M · лямбда авто/
+  );
+});
+
+test('pinned status: the documented first line is as before (the pinned bar shows ~60 characters)', () => {
+  // docs/DEV_WORKER.md "Pinned status": the example first line, before /autocompact and now
+  const documented = '🔵🚀 opus · ctx 41% · ⚡sonnet ctx 9% · 5г 12% · тж 30% · 🔊$0.93/10';
+  const record = {
+    worker: {
+      state: 'busy',
+      mode: 'bypass',
+      model: 'opus',
+      ctx: 41,
+      autoCompactWindow: 1000000,
+      ctxWindow: 1000000,
+      ctxWindowSource: 'settings',
+    },
+    fastLane: { model: 'sonnet', ctx: 9, ctxWindow: 400000, ctxWindowSource: 'model-default' },
+    shared: {
+      windows: { five_hour: { utilization: 0.12 }, seven_day: { utilization: 0.3 } },
+      speech: '$0.93/10',
+    },
+  };
+  const [first] = renderStatus(record, {
+    modes: { bypass: { emoji: '🚀' } },
+    autoCompactSet: { worker: 1000000, fastLane: null },
+  }).split('\n');
+  assert.equal(first, documented);
+  assert.ok([...first].length <= [...documented].length);
 });
 
 test('/context in the fast lane: each lane window and where compaction starts', async () => {

@@ -469,7 +469,8 @@ async function statusBody() {
     stateStore.getJson(SETTINGS_KEY).catch(() => null),
     objects.getJson(META_KEY).catch(() => null),
   ]);
-  const stored = resolveSettings(own, meta).worker;
+  const resolved = resolveSettings(own, meta);
+  const stored = resolved.worker;
   record = {
     ...record,
     worker: workerView(record?.worker, {
@@ -482,6 +483,11 @@ async function statusBody() {
     timeZone: settings.timeZone,
     modes: MODES,
     voiceModels: VOICE_MODELS,
+    // The windows set, from settings.json (the source of truth: the worker's own figures lag a change made here)
+    autoCompactSet: {
+      worker: resolved.worker.autoCompactWindow,
+      fastLane: resolved.fastLane.autoCompactWindow,
+    },
   });
 }
 
