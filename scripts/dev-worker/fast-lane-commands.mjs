@@ -490,18 +490,34 @@ export function createFastLaneCommands({
     );
   }
 
-  /** `/agents`: the running worker's subagents (its progress record); viewing their messages is the worker's. */
+  /**
+   * `/agents`: switching to a subagent and seeing its messages (forks included) needs the worker's live session, so a
+   * running worker (free or busy) gets the command itself, as `/compact`, and answers with its own list and switch
+   * buttons (worker.mjs AGENTS_COMMAND). Since dev-bot sends every message here (2026-11-16) the fast lane only
+   * listed them, and the view was out of reach (owner, 2026-12-04). A sleeping worker has no subagents. If the
+   * hand-over fails, the list from the worker's progress record.
+   */
   async function reportAgents() {
     const record = await progress();
     if (!['running', 'busy'].includes(workerLiveness(record)))
       return telegram.say('🤖 Робочий воркер спить: субагентів немає');
+    // Only for the running worker: dev-bot does not start one for it (start: false); dev-bot shows the hand-over.
+    // toWorker answers a failure with a "Handing over failed" text (or throws)
+    const handed = await toWorker(
+      { text: '/agents', start: false },
+      'показати субагентів (/agents)'
+    ).catch((error) => {
+      log('/agents hand-over failed', error);
+      return 'Handing over failed';
+    });
+    if (!/^Handing over failed/.test(String(handed ?? ''))) return true;
     const agents = record.agents ?? [];
     if (!agents.length) return telegram.say('🤖 У робочого воркера зараз немає субагентів');
     return telegram.say(
       [
         `🤖 Субагенти робочого воркера (${agents.length}):`,
         ...agents.map((agent, i) => `${i + 1}. ${agent.description} (${sinceText(agent.since)})`),
-        'Їхні повідомлення показує сам воркер: /agents, коли він вільний.',
+        'Не вдалося передати /agents воркеру: спробуй ще раз, щоб перемкнутися на субагента.',
       ].join('\n')
     );
   }

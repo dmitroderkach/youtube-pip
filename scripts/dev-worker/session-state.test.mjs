@@ -467,3 +467,29 @@ test('workerStateLine: running and free, busy, starting and asleep read differen
   assert.doesNotMatch(workerStateLine({ worker: 'starting', updatedAt: at }, now), /free/);
   assert.doesNotMatch(workerStateLine({ worker: 'stopped', updatedAt: at }, now), /free/);
 });
+
+test('isSubagentStart: Agent tool subagents and forks are listed by /agents; shells and workflows are not', async () => {
+  const { isSubagentStart } = await import('./session-state.mjs');
+  const start = (fields) => ({
+    type: 'system',
+    subtype: 'task_started',
+    task_id: 'a1',
+    description: 'x',
+    ...fields,
+  });
+  // A fork (subagent_type "fork", a local_agent task, often in its own worktree) like any subagent
+  assert.equal(isSubagentStart(start({ task_type: 'local_agent', subagent_type: 'fork' })), true);
+  assert.equal(isSubagentStart(start({ subagent_type: 'fork' })), true);
+  assert.equal(
+    isSubagentStart(start({ task_type: 'local_agent', subagent_type: 'general-purpose' })),
+    true
+  );
+  assert.equal(isSubagentStart(start({ task_type: 'local_agent' })), true);
+  assert.equal(isSubagentStart(start({ task_type: 'local_bash' })), false);
+  assert.equal(isSubagentStart(start({ task_type: 'local_workflow' })), false);
+  assert.equal(
+    isSubagentStart({ type: 'system', subtype: 'task_notification', task_type: 'local_agent' }),
+    false
+  );
+  assert.equal(isSubagentStart(null), false);
+});
