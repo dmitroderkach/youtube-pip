@@ -34,6 +34,7 @@ import {
   lastEntryAt,
   laneDelta,
   syncNote,
+  isSubagentStart,
 } from './session-state.mjs';
 import {
   backgroundRestoreHtml,
@@ -2033,10 +2034,7 @@ const heldAnswers = [];
 function onTaskEvent(message) {
   // The progress record lists the running subagents (the fast lane's /agents)
   scheduleProgress();
-  if (
-    message.subtype === 'task_started' &&
-    (message.task_type === 'local_agent' || message.subagent_type)
-  ) {
+  if (isSubagentStart(message)) {
     // A finished subagent resumed by SendMessage starts again under the same id: keep its first start
     const known = agents.get(message.task_id);
     agents.set(message.task_id, {
