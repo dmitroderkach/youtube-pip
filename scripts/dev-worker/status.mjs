@@ -1,4 +1,5 @@
 import { workerLiveness } from './session-state.mjs';
+import { autoCompactState, formatWindow } from './settings.mjs';
 
 /**
  * The pinned status of the chat (shared by the worker and the fast lane, docs/DEV_WORKER.md "Pinned status", "Code
@@ -225,10 +226,13 @@ export function renderStatus(
     '❔';
   const mode = modes[worker.mode];
   const ctx = (value) => (typeof value === 'number' ? ` · ctx ${Math.round(value)}%` : '');
+  // The auto-compact window in force next to a lane's context ("ctx 41%·1M"): the percentage is measured against it
+  const win = (lane) =>
+    typeof lane.ctxWindow === 'number' ? `·${formatWindow(lane.ctxWindow)}` : '';
   const summary =
     // The pinned bar shows only this line: both lanes' context is here, not only in the lines below
-    `${stateEmoji}${mode?.emoji ?? ''} ${worker.model ?? '?'}${ctx(worker.ctx)} · ⚡${fast.model ?? '?'}` +
-    `${typeof fast.ctx === 'number' ? ` ctx ${Math.round(fast.ctx)}%` : ''} · ` +
+    `${stateEmoji}${mode?.emoji ?? ''} ${worker.model ?? '?'}${ctx(worker.ctx)}${typeof worker.ctx === 'number' ? win(worker) : ''} · ⚡${fast.model ?? '?'}` +
+    `${typeof fast.ctx === 'number' ? ` ctx ${Math.round(fast.ctx)}%${win(fast)}` : ''} · ` +
     `5г ${pct(windows.five_hour?.utilization)} · тж ${pct(windows.seven_day?.utilization)}` +
     `${shared.speech ? ` · 🔊${shared.speech}` : ''}`;
   const workerState =
@@ -240,11 +244,25 @@ export function renderStatus(
       stopped: `💤 спить з ${time(worker.since ?? worker.updatedAt)}`,
     }[worker.state] ?? '❔ стан невідомий';
   const voice = shared.voice;
+  // The window set per lane and the one in force; "(з наступної сесії: …)" while the set one waits for a new session
+  const autoCompact = (lane) =>
+    autoCompactState(lane.autoCompactWindow, {
+      inForce: lane.ctxWindow,
+      source: lane.ctxWindowSource,
+    }).text;
+  const showAutoCompact =
+    'autoCompactWindow' in worker ||
+    'autoCompactWindow' in fast ||
+    typeof worker.ctxWindow === 'number' ||
+    typeof fast.ctxWindow === 'number';
   return [
     summary,
     '',
     `🛠 Воркер: ${workerState} · режим ${worker.mode ?? '?'} · ${worker.model ?? '?'} · effort ${worker.effort ?? 'default'}${ctx(worker.ctx)}`,
     `⚡ Лямбда: ${fast.model ?? '?'} · effort ${fast.effort ?? 'default'}${ctx(fast.ctx)}${fast.lastAnswerAt ? ` · відповідь ${time(fast.lastAnswerAt)}` : ''}`,
+    ...(showAutoCompact
+      ? [`🗜 Автокомпакт: воркер ${autoCompact(worker)} · лямбда ${autoCompact(fast)}`]
+      : []),
     `📊 5 год ↻${reset('five_hour', false)} · тиждень ↻${reset('seven_day', true)}`,
     ...(voice
       ? [

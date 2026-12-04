@@ -62,11 +62,18 @@ import {
 } from './scheduled-tasks.mjs';
 import { searchPlaces } from './timezone-search.mjs';
 import {
+  AUTO_COMPACT_DEFAULTS,
   SETTINGS_KEY,
+  autoCompactOptions,
+  autoCompactState,
+  changedAutoCompact,
   changedSettings,
+  contextWindow,
   describeControl,
+  formatWindow,
   resolveSettings,
   splitControl,
+  validAutoCompactWindow,
 } from './settings.mjs';
 import { createSettingsCommands } from './settings-commands.mjs';
 import { compactResultText, createCompactCommand } from './compact-command.mjs';
@@ -611,9 +618,25 @@ function settingsSections() {
   for (const key of ['voiceMode', 'voiceName', 'voiceModel'])
     if (meta?.[key] !== undefined) shared[key] = meta[key];
   return {
-    worker: { model: modelName(), effort: meta?.effort ?? null, mode: currentMode() },
+    worker: {
+      model: modelName(),
+      effort: meta?.effort ?? null,
+      mode: currentMode(),
+      autoCompactWindow: workerAutoCompact(),
+    },
     shared,
   };
+}
+
+/**
+ * The worker's auto-compact window (/autocompact; null = Claude Code's default): meta.json's copy of
+ * settings.json `worker.autoCompactWindow`, 1M when none was set (the owner's decision, 2026-12-04).
+ */
+function workerAutoCompact() {
+  if (!meta || !Object.prototype.hasOwnProperty.call(meta, 'autoCompactWindow'))
+    return AUTO_COMPACT_DEFAULTS.worker;
+  const valid = validAutoCompactWindow(meta.autoCompactWindow);
+  return valid === undefined ? AUTO_COMPACT_DEFAULTS.worker : valid;
 }
 
 /** The sections as this worker last wrote or read them: only keys that differ from these are written. */
@@ -656,7 +679,13 @@ async function loadSettingsFile() {
     return null;
   });
   const { worker, shared } = resolveSettings(file, meta, { workerModel: MODEL });
-  meta = { ...(meta ?? {}), model: worker.model, mode: worker.mode, timeZone: shared.timeZone };
+  meta = {
+    ...(meta ?? {}),
+    model: worker.model,
+    mode: worker.mode,
+    timeZone: shared.timeZone,
+    autoCompactWindow: worker.autoCompactWindow,
+  };
   if (worker.effort) meta.effort = worker.effort;
   else delete meta.effort;
   for (const key of ['voiceMode', 'voiceName', 'voiceModel'])
@@ -1201,6 +1230,9 @@ async function runSession(resumeId) {
     options: {
       model: meta?.model ?? MODEL,
       ...(meta?.effort ? { effort: meta.effort } : {}),
+      // The auto-compact window (/autocompact, 1M by default): Claude Code takes it at session start (flag settings,
+      // above the settings files); null: Claude Code's own default
+      ...autoCompactOptions(workerAutoCompact()),
       cwd: REPO_DIR,
       ...(resumeId ? { resume: resumeId } : {}),
       // Every mode answers permission prompts through canUseTool (SDK_MODES): questions and plans reach the chat
@@ -1451,9 +1483,11 @@ async function statusBody({ sleeping }) {
   const spend =
     budgetLevel(usage) === 'none' ? undefined : `$${usage.usd.toFixed(2)}/${Number(usage.budget)}`;
   let ctx = null;
+  let window = null;
   if (!sleeping) {
     const contextUsage = await session?.getContextUsage({ detail: 'summary' }).catch(() => null);
     if (contextUsage) ctx = contextUsage.percentage;
+    window = contextWindow(contextUsage);
   }
   if (sleeping) sleepingSince ??= new Date().toISOString();
   const { oneOff: scheduled, series } = countScheduled(
@@ -1476,6 +1510,11 @@ async function statusBody({ sleeping }) {
         model: modelName(),
         effort: meta?.effort ?? null,
         ctx,
+        // The auto-compact window set (null: auto) and the one in force in the live session
+        autoCompactWindow: workerAutoCompact(),
+        ctxWindow: window?.window ?? null,
+        ctxWindowSource: window?.source ?? null,
+        ctxThreshold: window?.threshold ?? null,
       };
   const shared = {
     windows: Object.keys(windows).length ? windows : undefined,
@@ -1944,8 +1983,57 @@ async function setEffort(level) {
 }
 
 /**
- * `/model`, `/effort`, `/mode` with the lane switch (settings-commands.mjs, shared with the fast lane): the worker's
- * lane is applied to the live session, the fast lane's is written for its next answer.
+ * A new auto-compact window of the worker (/autocompact here, or the fast lane's, read before a turn): kept in
+ * meta.json for the next session start, and sent to the live session too. Claude Code (SDK 0.3.332) takes it only at
+ * session start, so it applies from the worker's next start; the send is best effort.
+ */
+async function setAutoCompact(value, { save = true } = {}) {
+  meta = { ...(meta ?? {}), autoCompactWindow: value };
+  await session
+    ?.applyFlagSettings({ autoCompactWindow: value ?? null })
+    .catch((error) => log('applyFlagSettings (autoCompactWindow) failed', error));
+  if (save) await saveMeta().catch((error) => log('save meta failed', error));
+  return true;
+}
+
+/**
+ * Before a turn: the worker's auto-compact window from state/settings.json, which the fast lane's /autocompact
+ * writes (it is no control message: dev-bot's control keys are a gate list). A changed value is taken over without
+ * writing it back. Best effort.
+ */
+async function syncAutoCompact() {
+  const file = await stateObjects.getJson(SETTINGS_KEY).catch(() => null);
+  const value = changedAutoCompact(file, workerAutoCompact());
+  if (value === undefined) return;
+  // Already in the file: not a change of this worker's to write back
+  lastMirrored = {
+    ...(lastMirrored ?? {}),
+    worker: { ...(lastMirrored?.worker ?? {}), autoCompactWindow: value },
+  };
+  log(`auto-compact window from settings.json: ${value ?? 'auto'} (applies from the next start)`);
+  await setAutoCompact(value);
+}
+
+/** The auto-compact window in force in the live session, or the fast lane's last figures (status.json). */
+async function windowInForce(lane) {
+  if (lane === 'w') {
+    const usage = await session?.getContextUsage({ detail: 'summary' }).catch(() => null);
+    return contextWindow(usage);
+  }
+  const status = await stateObjects.getJson(STATUS_KEY).catch(() => null);
+  const figures = status?.fastLane;
+  return typeof figures?.ctxWindow === 'number'
+    ? {
+        window: figures.ctxWindow,
+        source: figures.ctxWindowSource ?? null,
+        threshold: figures.ctxThreshold ?? null,
+      }
+    : null;
+}
+
+/**
+ * `/model`, `/effort`, `/autocompact`, `/mode` with the lane switch (settings-commands.mjs, shared with the fast
+ * lane): the worker's lane is applied to the live session, the fast lane's is written for its next answer.
  */
 const settingsCommands = createSettingsCommands({
   host: 'w',
@@ -1957,9 +2045,14 @@ const settingsCommands = createSettingsCommands({
     if ('model' in patch) return setModel(patch.model);
     if ('effort' in patch) return setEffort(patch.effort ?? 'default');
     if ('mode' in patch) return setMode(patch.mode, { quiet: true });
+    if ('autoCompactWindow' in patch) return setAutoCompact(patch.autoCompactWindow);
     return true;
   },
-  notifyOther: async () => 'Лямбда застосує з наступної відповіді',
+  notifyOther: async (lane, patch) =>
+    'autoCompactWindow' in patch
+      ? 'Лямбда застосує з наступної своєї сесії'
+      : 'Лямбда застосує з наступної відповіді',
+  windowInForce,
 });
 
 /**
@@ -2466,6 +2559,18 @@ async function reportContext() {
     lines.push(
       `контекст: ${Math.round(context.totalTokens / 1000)}k з ${Math.round(context.rawMaxTokens / 1000)}k токенів (${context.model})`
     );
+    // The auto-compact window in force and where compaction starts; the one set when it waits for the next start
+    const live = contextWindow(context);
+    const state = autoCompactState(workerAutoCompact(), {
+      inForce: live?.window,
+      source: live?.source,
+    });
+    lines.push(
+      `автокомпакт: ${state.text}` +
+        (typeof live?.threshold === 'number'
+          ? ` · стиснення з ~${formatWindow(live.threshold)}`
+          : '')
+    );
   }
   if (!five && !week) lines.push('ліміти зʼявляться після першої відповіді Claude у цьому запуску');
   await say(lines.join('\n'));
@@ -2697,6 +2802,8 @@ function logTiming(message, receivedAt, kind) {
 }
 
 async function deliver(message, receivedAt = Date.now()) {
+  // The fast lane's /autocompact for the worker is read here (no control message carries it)
+  await syncAutoCompact();
   // The plan limit is still in force: Claude would refuse it, so say when it resets instead of running a turn
   if (limitInForce()) {
     await say(`${limitMessage()}\nЦе повідомлення не передав: надішли його ще раз після скидання.`);

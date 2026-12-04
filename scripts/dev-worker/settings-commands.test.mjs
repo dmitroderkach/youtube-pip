@@ -116,8 +116,8 @@ function workerHost({ objects = {}, refuse = false } = {}) {
 
 test('resolveSettings: settings.json first, then the old meta.json, then the defaults', () => {
   assert.deepEqual(resolveSettings(null, null), {
-    fastLane: { model: 'sonnet', effort: 'low' },
-    worker: { model: 'opus', effort: null, mode: 'bypass' },
+    fastLane: { model: 'sonnet', effort: 'low', autoCompactWindow: null },
+    worker: { model: 'opus', effort: null, mode: 'bypass', autoCompactWindow: 1000000 },
     shared: {
       timeZone: 'Europe/Warsaw',
       voiceMode: undefined,
@@ -133,7 +133,12 @@ test('resolveSettings: settings.json first, then the old meta.json, then the def
     voiceMode: 'on',
   };
   const fromMeta = resolveSettings({}, meta);
-  assert.deepEqual(fromMeta.worker, { model: 'fable', effort: 'high', mode: 'plan' });
+  assert.deepEqual(fromMeta.worker, {
+    model: 'fable',
+    effort: 'high',
+    mode: 'plan',
+    autoCompactWindow: 1000000,
+  });
   assert.equal(fromMeta.shared.timeZone, 'Europe/Kyiv');
   assert.equal(fromMeta.shared.voiceMode, 'on');
   const file = {
@@ -142,8 +147,13 @@ test('resolveSettings: settings.json first, then the old meta.json, then the def
     shared: { timeZone: 'Mars/Base' },
   };
   const fromFile = resolveSettings(file, meta);
-  assert.deepEqual(fromFile.fastLane, { model: 'haiku', effort: null });
-  assert.deepEqual(fromFile.worker, { model: 'opus', effort: null, mode: 'manual' });
+  assert.deepEqual(fromFile.fastLane, { model: 'haiku', effort: null, autoCompactWindow: null });
+  assert.deepEqual(fromFile.worker, {
+    model: 'opus',
+    effort: null,
+    mode: 'manual',
+    autoCompactWindow: 1000000,
+  });
   assert.equal(fromFile.shared.timeZone, 'Europe/Warsaw');
   assert.deepEqual(settingsUpdate('w', { mode: 'auto' })(file).worker, {
     model: 'opus',
@@ -228,12 +238,12 @@ test('fast lane: its own lane goes to settings.json fastLane and its live sessio
   const { commands, store, telegram, applied, toWorker } = fastLane();
   await commands.handleCallback(7, { kind: 'model', id: '0', value: 'f' });
   assert.deepEqual(store.json('state/settings.json').fastLane, { model: 'haiku' });
-  assert.deepEqual(applied.at(-1), { model: 'haiku', effort: 'low' });
+  assert.deepEqual(applied.at(-1), { model: 'haiku', effort: 'low', autoCompactWindow: null });
   assert.equal(telegram.sent.at(-1).edit, 7);
   assert.match(telegram.sent.at(-1).html, /<b>haiku<\/b>/);
   await commands.handleCommand('/effort default');
   assert.deepEqual(store.json('state/settings.json').fastLane, { model: 'haiku', effort: null });
-  assert.deepEqual(applied.at(-1), { model: 'haiku', effort: null });
+  assert.deepEqual(applied.at(-1), { model: 'haiku', effort: null, autoCompactWindow: null });
   assert.match(telegram.sent.at(-1).text, /Лямбда.*effort за замовчуванням моделі/);
   await commands.handleCommand('/effort huge');
   assert.match(telegram.sent.at(-1).text, /low \| medium/);
