@@ -54,10 +54,10 @@ Then deploy:
 
 ```bash
 cd terraform
-# Lambda dependencies layer: pinned Linux x86_64 wheels for python3.12, no bytecode, so the zip (and its hash) is the
-# same on every machine, CodeBuild's tf-plan included (docs/DEV_WORKER.md, "Infrastructure and images")
-bash lambda/build-layer.sh
 terraform init
+# Lambda dependencies layer of the ai-dev-bot module (stack.tf): pinned Linux x86_64 wheels for python3.12, no
+# bytecode, so the zip (and its hash) is the same on every machine, CodeBuild's tf-plan included
+bash .terraform/modules/stack/modules/stack/lambda/build-layer.sh
 terraform apply
 ```
 

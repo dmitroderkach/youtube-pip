@@ -4,7 +4,8 @@ import eslintConfigPrettier from 'eslint-config-prettier/flat';
 import globals from 'globals';
 
 export default [
-  { ignores: ['dist/**', 'node_modules/**'] },
+  // terraform/**/.terraform: modules fetched by terraform init (the ai-dev-bot template), linted in their own repository
+  { ignores: ['dist/**', 'node_modules/**', 'terraform/**/.terraform/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

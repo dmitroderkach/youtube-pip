@@ -2,7 +2,7 @@
  * On-call (docs/ONCALL.md, "Agent isolation"): upload a file to the dev worker's private state bucket (STATE_BUCKET,
  * set on the on-call runner task) under oncall/; the task role may only put objects there. Used for the agent's
  * transcript, which holds tool results (bundles, logs) and stays out of the public artifacts. The runner image has no
- * AWS CLI: the SDK client is installed on the fly (like scripts/claude-update/aws-invoke.mjs).
+ * AWS CLI: the SDK client is installed on the fly (as the ai-dev-bot template's scripts do).
  * Usage: node scripts/oncall/s3-put.mjs <file> <key under oncall/>
  */
 import { execFileSync } from 'node:child_process';
