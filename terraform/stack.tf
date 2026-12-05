@@ -1,10 +1,10 @@
 # The dev worker, its fast lane, the gate, the on-call / Claude Code update schedules and the budget come from the
-# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.1/docs). youtube-pip keeps its own
+# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.2/docs). youtube-pip keeps its own
 # self-hosted runners (main.tf) and passes their network, image repository and GitHub App in. A new template version
 # arrives as a PR changing the ref below (docs/TEMPLATE_UPDATES.md of the template).
 
 module "stack" {
-  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.1"
+  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.2"
 
   project_name = var.project_name
   environment  = var.environment
@@ -29,6 +29,16 @@ module "stack" {
   dev_ops_test_principal_arn        = var.dev_ops_test_principal_arn
   # Project-specific: auth-backed e2e on the self-hosted runner
   dev_worker_extra_environment = [{ name = "SKIP_AUTH_E2E_ON_CI", value = "true" }]
+
+  # Whose GitHub text (PR titles and bodies, workflow runs) the worker and the fast lane take as the project's own: the
+  # owner and this project's Apps by their real names (the template's default would trust `youtube-pip-automation[bot]`,
+  # which nobody registered, and miss the runner App)
+  trusted_github_logins = [
+    "dmitroderkach",
+    "youtube-pip-dev-worker[bot]",
+    "youtube-pip-fargate-runner[bot]",
+    "youtube-pip-gate[bot]",
+  ]
 
   # The gate may also build / publish the self-hosted runner image (scripts/build-runner-image.sh of this repository)
   runner_ecr_repository_name = aws_ecr_repository.runner.name
