@@ -6,13 +6,32 @@
  * releases go through the gate: dev-ops merge / release).
  *
  * Env: GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY (the task's secret youtube-pip-dev-worker),
- *      GITHUB_REPO (owner/name). Tokens live an hour: cached in GITHUB_APP_CACHE_FILE until 10 minutes before expiry.
+ *      GITHUB_REPO (owner/name), GITHUB_EXTRA_REPOS (optional, comma-separated names of the same owner; default
+ *      EXTRA_REPOSITORIES). Tokens live an hour: cached in GITHUB_APP_CACHE_FILE until 10 minutes before expiry.
+ *
+ * The token is scoped to GITHUB_REPO plus the extra repositories (each must also be in the App's installation): the
+ * template repository the worker moves the boilerplate into (owner, 2026-12-05: the worker uses its existing App
+ * there until the template has its own bot and Apps).
  */
 import { createSign } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const CACHE = process.env.GITHUB_APP_CACHE_FILE ?? '/tmp/github-app-token.json';
 const REUSE_MS = 10 * 60 * 1000;
+/** Repositories the worker also works on besides GITHUB_REPO (names, same owner). */
+const EXTRA_REPOSITORIES = ['ai-dev-bot'];
+
+/** The repository names the token is scoped to: GITHUB_REPO's, then the extra ones, without duplicates. */
+export function tokenRepositories(env = process.env) {
+  const main = env.GITHUB_REPO?.split('/')[1];
+  if (!main) return [];
+  const extra =
+    env.GITHUB_EXTRA_REPOS === undefined
+      ? EXTRA_REPOSITORIES
+      : env.GITHUB_EXTRA_REPOS.split(',').map((name) => name.trim());
+  return [...new Set([main, ...extra.filter((name) => /^[A-Za-z0-9._-]+$/.test(name))])];
+}
 /** What the worker needs; the App may have no more than its own permissions anyway. */
 const PERMISSIONS = {
   contents: 'write',
@@ -27,6 +46,9 @@ function cached() {
   if (!existsSync(CACHE)) return null;
   try {
     const entry = JSON.parse(readFileSync(CACHE, 'utf8'));
+    // A token minted for other repositories (an older list) is not reused
+    if (JSON.stringify(entry.repositories ?? null) !== JSON.stringify(tokenRepositories()))
+      return null;
     return Date.parse(entry.expires_at) - Date.now() > REUSE_MS ? entry.token : null;
   } catch {
     return null;
@@ -46,7 +68,7 @@ function appJwt() {
 }
 
 async function fresh() {
-  const repo = process.env.GITHUB_REPO?.split('/')[1];
+  const repositories = tokenRepositories();
   const res = await fetch(
     `https://api.github.com/app/installations/${process.env.GITHUB_APP_INSTALLATION_ID}/access_tokens`,
     {
@@ -57,7 +79,10 @@ async function fresh() {
         'User-Agent': 'youtube-pip-dev-worker',
         'X-GitHub-Api-Version': '2022-11-28',
       },
-      body: JSON.stringify({ ...(repo ? { repositories: [repo] } : {}), permissions: PERMISSIONS }),
+      body: JSON.stringify({
+        ...(repositories.length ? { repositories } : {}),
+        permissions: PERMISSIONS,
+      }),
     }
   );
   const json = await res.json().catch(() => ({}));
@@ -66,7 +91,7 @@ async function fresh() {
   }
   writeFileSync(
     `${CACHE}.tmp`,
-    JSON.stringify({ token: json.token, expires_at: json.expires_at }),
+    JSON.stringify({ token: json.token, expires_at: json.expires_at, repositories }),
     {
       mode: 0o600,
     }
@@ -75,15 +100,21 @@ async function fresh() {
   return json.token;
 }
 
-for (const name of ['GITHUB_APP_ID', 'GITHUB_APP_INSTALLATION_ID', 'GITHUB_APP_PRIVATE_KEY']) {
-  if (!process.env[name]) {
-    console.error(`github-app-token: ${name} is not set`);
+async function main() {
+  for (const name of ['GITHUB_APP_ID', 'GITHUB_APP_INSTALLATION_ID', 'GITHUB_APP_PRIVATE_KEY']) {
+    if (!process.env[name]) {
+      console.error(`github-app-token: ${name} is not set`);
+      process.exit(1);
+    }
+  }
+  try {
+    process.stdout.write(`${cached() ?? (await fresh())}\n`);
+  } catch (error) {
+    console.error(String(error.message ?? error));
     process.exit(1);
   }
 }
-try {
-  process.stdout.write(`${cached() ?? (await fresh())}\n`);
-} catch (error) {
-  console.error(String(error.message ?? error));
-  process.exit(1);
-}
+
+// Run as a command (git credential helper, the gh wrapper); importing it (tests) runs nothing
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))
+  await main();
