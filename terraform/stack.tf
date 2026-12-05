@@ -54,10 +54,8 @@ module "stack" {
   oncall_schedule                  = var.oncall_schedule
   oncall_schedule_timezone         = var.oncall_schedule_timezone
   oncall_transcript_retention_days = var.oncall_transcript_retention_days
-  claude_code_update_enabled       = true
-  # Claude Code updates come from the template's releases now: the schedule is kept but not fired
-  claude_code_update_paused   = true
-  claude_code_update_schedule = var.claude_code_update_schedule
+  # Claude Code is updated in the template; new versions arrive through its releases
+  claude_code_update_enabled = false
 
   # The on-call keeps running on the self-hosted on-call runner (main.tf), not on GitHub-hosted runners with OIDC
   ci_oidc_enabled = false
