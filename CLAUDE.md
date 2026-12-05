@@ -2,6 +2,10 @@
 
 Project rules live in `.cursor/` and are shared with Cursor. They are imported here so Claude Code follows the same flows; edit the `.mdc` files, not this file, to change a flow.
 
+## Dev bot
+
+The dev worker, the fast lane, the gate and their working rules come from the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template (pinned in `terraform/stack.tf`): its `CLAUDE.md` and docs apply to the dev bot; the rules below are this project's own.
+
 ## Workflows (Cursor rules)
 
 | User says                                                    | Follow                                                      |

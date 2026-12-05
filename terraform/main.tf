@@ -49,12 +49,11 @@ data "aws_availability_zones" "available" {
 }
 
 locals {
-  name_prefix                            = "${var.project_name}-${var.environment}"
-  resolved_runner_image                  = var.runner_image != "" ? var.runner_image : "${aws_ecr_repository.runner.repository_url}:${var.runner_image_tag}"
-  github_app_private_key_secret_name     = "youtube-pip-github-app-private-key"
-  github_webhook_secret_name             = "youtube-pip-github-webhook-secret"
-  project_budget_alert_email_secret_name = "youtube-pip-budget-alert-email"
-  e2e_storage_state_secret_name          = "youtube-pip-e2e-storage-state-base64"
+  name_prefix                        = "${var.project_name}-${var.environment}"
+  resolved_runner_image              = var.runner_image != "" ? var.runner_image : "${aws_ecr_repository.runner.repository_url}:${var.runner_image_tag}"
+  github_app_private_key_secret_name = "youtube-pip-github-app-private-key"
+  github_webhook_secret_name         = "youtube-pip-github-webhook-secret"
+  e2e_storage_state_secret_name      = "youtube-pip-e2e-storage-state-base64"
   # JSON: claude_code_oauth_token, telegram_bot_token, telegram_chat_id (filled manually, docs/ONCALL.md)
   oncall_secret_name = "youtube-pip-oncall"
 
@@ -68,14 +67,6 @@ data "aws_secretsmanager_secret" "github_app_private_key" {
 
 data "aws_secretsmanager_secret" "github_webhook_secret" {
   name = local.github_webhook_secret_name
-}
-
-data "aws_secretsmanager_secret_version" "project_budget_alert_email" {
-  secret_id = data.aws_secretsmanager_secret.project_budget_alert_email.arn
-}
-
-data "aws_secretsmanager_secret" "project_budget_alert_email" {
-  name = local.project_budget_alert_email_secret_name
 }
 
 data "aws_secretsmanager_secret" "e2e_storage_state" {
@@ -291,7 +282,7 @@ resource "aws_ecs_cluster_capacity_providers" "runner" {
 resource "aws_iam_role" "task_execution" {
   name = "${local.name_prefix}-task-execution-role"
   # Changeable by a gated apply of the dev worker (dev_worker_ops.tf), which needs the boundary on every role it changes
-  permissions_boundary = aws_iam_policy.project_boundary.arn
+  permissions_boundary = module.stack.project_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -334,7 +325,7 @@ resource "aws_iam_role_policy" "task_execution_secrets" {
 resource "aws_iam_role" "task_role" {
   name = "${local.name_prefix}-task-role"
   # Changeable by a gated apply of the dev worker (dev_worker_ops.tf), which needs the boundary on every role it changes
-  permissions_boundary = aws_iam_policy.project_boundary.arn
+  permissions_boundary = module.stack.project_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -409,7 +400,7 @@ resource "aws_ecs_task_definition" "runner_oncall" {
         { name = "DISABLE_AUTO_UPDATE", value = "1" },
         { name = "RUNNER_IDLE_TIMEOUT_SECONDS", value = tostring(var.runner_idle_timeout_seconds) },
         # The on-call agent's transcript goes there (oncall/; docs/ONCALL.md, "Agent isolation")
-        { name = "STATE_BUCKET", value = aws_s3_bucket.dev_worker_state.bucket }
+        { name = "STATE_BUCKET", value = module.stack.state_bucket }
       ]
       secrets = [
         {
@@ -440,7 +431,7 @@ resource "aws_ecs_task_definition" "runner_oncall" {
 resource "aws_iam_role" "lambda" {
   name = "${local.name_prefix}-dispatcher-lambda-role"
   # Changeable by a gated apply of the dev worker (dev_worker_ops.tf), which needs the boundary on every role it changes
-  permissions_boundary = aws_iam_policy.project_boundary.arn
+  permissions_boundary = module.stack.project_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -534,7 +525,7 @@ resource "aws_iam_role_policy" "lambda" {
 resource "aws_iam_role" "runner_nat_lifecycle" {
   name = "${local.name_prefix}-runner-nat-lifecycle-role"
   # Changeable by a gated apply of the dev worker (dev_worker_ops.tf), which needs the boundary on every role it changes
-  permissions_boundary = aws_iam_policy.project_boundary.arn
+  permissions_boundary = module.stack.project_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -603,23 +594,6 @@ data "archive_file" "lambda_worker" {
   output_file_mode = "0666"
 }
 
-# Layer zip must have `python/` at the archive root (AWS Lambda Python layer layout).
-data "archive_file" "lambda_deps_layer" {
-  type        = "zip"
-  source_dir  = "${path.module}/lambda/layer"
-  output_path = "${path.module}/lambda/deps-layer.zip"
-  # Same zip on every machine (with lambda/build-layer.sh): a plan in CodeBuild matches one made locally
-  output_file_mode = "0666"
-}
-
-resource "aws_lambda_layer_version" "lambda_deps" {
-  layer_name               = "${local.name_prefix}-lambda-deps"
-  filename                 = data.archive_file.lambda_deps_layer.output_path
-  source_code_hash         = data.archive_file.lambda_deps_layer.output_base64sha256
-  compatible_runtimes      = ["python3.12"]
-  compatible_architectures = ["x86_64"]
-}
-
 resource "aws_lambda_function" "dispatcher" {
   function_name    = "${local.name_prefix}-github-runner-dispatcher"
   role             = aws_iam_role.lambda.arn
@@ -629,7 +603,7 @@ resource "aws_lambda_function" "dispatcher" {
   filename         = data.archive_file.lambda.output_path
   source_code_hash = data.archive_file.lambda.output_base64sha256
   timeout          = 180
-  layers           = [aws_lambda_layer_version.lambda_deps.arn]
+  layers           = [module.stack.lambda_deps_layer_arn]
 
   environment {
     variables = {
@@ -649,7 +623,7 @@ resource "aws_lambda_function" "dispatcher_worker" {
   filename         = data.archive_file.lambda_worker.output_path
   source_code_hash = data.archive_file.lambda_worker.output_base64sha256
   timeout          = 300
-  layers           = [aws_lambda_layer_version.lambda_deps.arn]
+  layers           = [module.stack.lambda_deps_layer_arn]
 
   environment {
     variables = {
@@ -763,27 +737,6 @@ resource "aws_lambda_permission" "allow_events_invoke_runner_nat_lifecycle" {
   function_name = aws_lambda_function.runner_nat_lifecycle.function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.runner_nat_reconcile.arn
-}
-
-resource "aws_budgets_budget" "project_monthly" {
-  name         = "${local.name_prefix}-project-monthly"
-  budget_type  = "COST"
-  limit_amount = format("%.2f", var.project_monthly_budget_usd)
-  limit_unit   = "USD"
-  time_unit    = "MONTHLY"
-
-  cost_filter {
-    name   = "TagKeyValue"
-    values = [format("user:Project$%s", var.project_name)]
-  }
-
-  notification {
-    comparison_operator        = "GREATER_THAN"
-    threshold                  = var.project_budget_alert_threshold_percent
-    threshold_type             = "PERCENTAGE"
-    notification_type          = "ACTUAL"
-    subscriber_email_addresses = [trimspace(data.aws_secretsmanager_secret_version.project_budget_alert_email.secret_string)]
-  }
 }
 
 resource "aws_servicecatalogappregistry_application" "project" {

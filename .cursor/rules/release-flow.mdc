@@ -5,6 +5,8 @@ alwaysApply: true
 
 # Release Flow
 
+The gate steps (`dev-ops merge` / `dev-ops release`, the owner's ✅, github-gate) are the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template's (its docs at the version pinned in `terraform/stack.tf`); the steps below are this userscript's.
+
 When the user says **"залий зміни і створи реліз"** (or equivalent: deploy changes, create release), follow this flow in order:
 
 ## 1. Commit

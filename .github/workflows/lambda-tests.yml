@@ -1,15 +1,14 @@
 name: Lambda Tests
 
-# Unit tests of the Python Lambdas in terraform/lambda (dev-bot, dev-ops, the dispatcher and the others; AWS clients
-# stubbed). Their own workflow on a GitHub-hosted runner, only for PRs that change them: a change to build.yml would put
-# the PR into the product-code pattern and start the full e2e check on the self-hosted runner.
+# Checks of the Python Lambdas that stay in youtube-pip: the self-hosted runner dispatcher (handler.py, worker.py) and
+# the NAT lifecycle (nat_lifecycle.py). dev-bot, dev-ops and the scheduler Lambda live in the ai-dev-bot template and are
+# tested there. Their own workflow on a GitHub-hosted runner, only for PRs that change them: a change to build.yml
+# would put the PR into the product-code pattern and start the full e2e check on the self-hosted runner.
 on:
   pull_request:
     branches: [main, master]
     paths:
       - 'terraform/lambda/**'
-      # Recurrence vectors shared with dev-bot's tests (scheduled series)
-      - 'scripts/dev-worker/recurrence.vectors.json'
       - '.github/workflows/lambda-tests.yml'
 
 concurrency:
@@ -37,7 +36,3 @@ jobs:
 
       - name: Compile the handlers
         run: python3 -m py_compile terraform/lambda/*.py
-
-      - name: Unit tests
-        working-directory: terraform/lambda
-        run: python3 -m unittest discover -s tests -v
