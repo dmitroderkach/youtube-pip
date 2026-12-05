@@ -1,10 +1,10 @@
 # The dev worker, its fast lane, the gate, the on-call / Claude Code update schedules and the budget come from the
-# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.0/docs). youtube-pip keeps its own
+# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.1/docs). youtube-pip keeps its own
 # self-hosted runners (main.tf) and passes their network, image repository and GitHub App in. A new template version
 # arrives as a PR changing the ref below (docs/TEMPLATE_UPDATES.md of the template).
 
 module "stack" {
-  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.0"
+  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.1"
 
   project_name = var.project_name
   environment  = var.environment
@@ -45,7 +45,9 @@ module "stack" {
   oncall_schedule_timezone         = var.oncall_schedule_timezone
   oncall_transcript_retention_days = var.oncall_transcript_retention_days
   claude_code_update_enabled       = true
-  claude_code_update_schedule      = var.claude_code_update_schedule
+  # Claude Code updates come from the template's releases now: the moved schedule is kept but not fired
+  claude_code_update_paused   = true
+  claude_code_update_schedule = var.claude_code_update_schedule
 
   # The on-call keeps running on the self-hosted on-call runner (main.tf), not on GitHub-hosted runners with OIDC
   ci_oidc_enabled = false
