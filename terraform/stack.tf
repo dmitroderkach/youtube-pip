@@ -1,10 +1,10 @@
 # The dev worker, its fast lane, the gate, the on-call / Claude Code update schedules and the budget come from the
-# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.2/docs). youtube-pip keeps its own
+# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.4/docs). youtube-pip keeps its own
 # self-hosted runners (main.tf) and passes their network, image repository and GitHub App in. A new template version
 # arrives as a PR changing the ref below (docs/TEMPLATE_UPDATES.md of the template).
 
 module "stack" {
-  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.2"
+  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.4"
 
   project_name = var.project_name
   environment  = var.environment
@@ -63,8 +63,16 @@ module "stack" {
   # The worker image and telegram-setup come from the template at the ref above
   template_repository  = "dmitroderkach/ai-dev-bot"
   template_source_file = "terraform/stack.tf"
-  # Subscription to template releases: off for now (turning it on adds its schedule)
-  template_update_enabled = false
+  # Subscription to template releases: the scheduler Lambda opens the PR moving the ref above (automation App token)
+  template_update_enabled = true
+  # Files whose template pins the update PR moves: the module source and the links to the template's docs
+  template_update_files = [
+    "terraform/stack.tf",
+    "docs/DEV_WORKER.md",
+    "docs/AI_DEV_WORKFLOW.md",
+    "docs/ONCALL.md",
+    "docs/ARCHITECTURE_DECISIONS.md",
+  ]
 
   project_monthly_budget_usd             = var.project_monthly_budget_usd
   project_budget_alert_threshold_percent = var.project_budget_alert_threshold_percent
