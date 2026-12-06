@@ -2,9 +2,9 @@
 
 The dev bot of this project (the worker on ECS, the fast lane, the gate for merges, releases and infrastructure, the on-call frame and the Claude Code updates) comes from the **[ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot)** template, pinned in `terraform/stack.tf` (`module "stack"`, `?ref=v1.0.0-rc.1`). Its documentation lives there:
 
-- [DEV_WORKER.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.3/docs/DEV_WORKER.md): the worker, the fast lane, commands, state, voice, scheduled tasks, isolation, the gate.
-- [SETUP.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.3/docs/SETUP.md): accounts, GitHub Apps, secrets, the first apply.
-- [TEMPLATE_UPDATES.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.3/docs/TEMPLATE_UPDATES.md): how a new template release reaches this repository.
+- [DEV_WORKER.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.4/docs/DEV_WORKER.md): the worker, the fast lane, commands, state, voice, scheduled tasks, isolation, the gate.
+- [SETUP.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.4/docs/SETUP.md): accounts, GitHub Apps, secrets, the first apply.
+- [TEMPLATE_UPDATES.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.4/docs/TEMPLATE_UPDATES.md): how a new template release reaches this repository.
 
 What is specific to youtube-pip:
 
