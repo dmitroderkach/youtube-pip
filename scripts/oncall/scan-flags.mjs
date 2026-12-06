@@ -16,6 +16,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { moduleSetUrls } from './lib/module-set.mjs';
 
 const [outDir, seenPath] = process.argv.slice(2);
 const WATCH_URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
@@ -56,13 +57,15 @@ const FLAG_READER_MIN_SERVED_SHARE = 0.15;
 /** Fewer relevant code flags than this share of the baseline means flag reading broke, not that YouTube removed them. */
 const MIN_CODE_FLAGS_SHARE_OF_BASELINE = 0.5;
 /**
- * Some loads get YouTube's module-set loader (`ytmainappweb.base_module_set…/m=base`, ~1 MB) instead of the full
- * Kevlar bundle (`ytmainappweb.kevlar_base…/m=kevlar_base_module,kevlar_main_module,…`, ~10 MB): an experiment
- * bucket whose code arrives later in lazy modules, so the page source holds only a fraction of the flag checks.
- * The page is loaded again (a new random bucket) until it has the full bundle, at most this many times.
+ * YouTube serves the watch page with one of two Kevlar loaders (both supported):
+ * - the full bundle (`ytmainappweb.kevlar_base…/m=kevlar_base_module,kevlar_main_module,…`, ~10 MB), the app's code;
+ * - the module-set loader (`ytmainappweb.base_module_set…/m=base`, ~1 MB): the rest of the code arrives in lazy
+ *   modules. Its module graph is in the loader itself (`_ModuleManager_initialize('<name>:<deps>/…')`); the modules
+ *   are fetched like the loader, with their names in `m=` instead of `base` (moduleSetUrls), and scanned the same way.
  */
-const PAGE_ATTEMPTS = 4;
 const FULL_KEVLAR_BUNDLE_RE = /\/ytmainappweb\/_\/js\/k=ytmainappweb\.kevlar_base\./;
+const MODULE_SET_LOADER_RE =
+  /\/ytmainappweb\/_\/js\/k=ytmainappweb\.base_module_set\.[^"]*\/m=base\b/;
 const HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36',
@@ -153,18 +156,8 @@ function codeFlags(source, servedNames) {
 }
 
 mkdirSync(join(outDir, 'js'), { recursive: true });
-let res;
-let html;
-let pageAttempts = 0;
-while (pageAttempts < PAGE_ATTEMPTS) {
-  pageAttempts++;
-  res = await fetch(WATCH_URL, { headers: HEADERS });
-  html = await res.text();
-  if (FULL_KEVLAR_BUNDLE_RE.test(html)) break;
-  console.log(
-    `page load ${pageAttempts}: no full Kevlar bundle (module-set loader?), loading again`
-  );
-}
+const res = await fetch(WATCH_URL, { headers: HEADERS });
+const html = await res.text();
 const fullKevlarBundle = FULL_KEVLAR_BUNDLE_RE.test(html);
 writeFileSync(join(outDir, 'watch.html'), html);
 
@@ -214,17 +207,32 @@ const scriptUrls = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)]
   .filter((u) => /\/ytmainappweb\/_\/js\/|desktop_polymer|scheduler/.test(u));
 if (playerJsUrl) scriptUrls.push(new URL(playerJsUrl, 'https://www.youtube.com').href);
 const bundles = [];
+let moduleUrlCount = 0;
 for (const [i, url] of [...new Set(scriptUrls)].entries()) {
-  const file = join(
-    outDir,
-    'js',
-    `${String(i).padStart(2, '0')}-${url.includes('/player/') ? 'player' : 'kevlar'}.js`
-  );
+  const name = `${String(i).padStart(2, '0')}-${url.includes('/player/') ? 'player' : 'kevlar'}`;
+  const file = join(outDir, 'js', `${name}.js`);
   try {
     await download(url, file);
     bundles.push({ file, url });
   } catch (error) {
     bundles.push({ file: null, url, error: String(error) });
+    continue;
+  }
+  if (!MODULE_SET_LOADER_RE.test(url)) continue;
+  // The module-set loader: its lazy modules hold the app's code (see MODULE_SET_LOADER_RE)
+  const moduleUrls = moduleSetUrls(url, readFileSync(file, 'utf8'));
+  if (!moduleUrls.length) {
+    bundles.push({ file: null, url, error: 'module-set loader without a module graph' });
+  }
+  moduleUrlCount += moduleUrls.length;
+  for (const [j, moduleUrl] of moduleUrls.entries()) {
+    const moduleFile = join(outDir, 'js', `${name}-modules-${j}.js`);
+    try {
+      await download(moduleUrl, moduleFile);
+      bundles.push({ file: moduleFile, url: moduleUrl });
+    } catch (error) {
+      bundles.push({ file: null, url: moduleUrl, error: String(error) });
+    }
   }
 }
 
@@ -258,10 +266,8 @@ if (codeRelevant.length < baselineCode.size * MIN_CODE_FLAGS_SHARE_OF_BASELINE) 
     `reading flags from the bundles looks broken: ${codeRelevant.length} relevant flags vs ${baselineCode.size} ` +
       `in the baseline (flag readers: ${flagReaders.join('; ')})` +
       (fullKevlarBundle
-        ? ''
-        : `; none of ${pageAttempts} page loads had the full Kevlar bundle (ytmainappweb.kevlar_base), only ` +
-          `YouTube's module-set loader (base_module_set, m=base) whose code comes in lazy modules: if that is the rollout ` +
-          `now, the scan has to fetch those modules`)
+        ? '; the page had the full Kevlar bundle'
+        : `; the page had YouTube's module-set loader, ${moduleUrlCount} module request(s)`)
   );
 }
 const describeCodeFlag = (name) => ({
@@ -281,8 +287,8 @@ const removedCodeFlags = [...baselineCode].filter((name) => !allCodeFlags.has(na
 const result = {
   scannedAt: new Date().toISOString(),
   url: WATCH_URL,
-  pageAttempts,
-  fullKevlarBundle,
+  kevlarLoader: fullKevlarBundle ? 'full' : MODULE_SET_LOADER_RE.test(html) ? 'module-set' : 'none',
+  moduleUrlCount,
   pageFlagCount: Object.keys(pageFlags).length,
   playerFlagCount: Object.keys(playerFlags).length,
   relevantFlagCount: Object.keys(relevant).length,

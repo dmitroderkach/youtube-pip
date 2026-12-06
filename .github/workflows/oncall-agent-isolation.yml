@@ -12,6 +12,8 @@ on:
       - 'scripts/oncall/scrub-secrets*.mjs'
       - 'scripts/oncall/i18n.test.mjs'
       - 'scripts/oncall/lib/i18n.mjs'
+      - 'scripts/oncall/module-set.test.mjs'
+      - 'scripts/oncall/lib/module-set.mjs'
       - 'scripts/oncall/investigate-prompt.md'
       - 'scripts/dev-worker/anthropic-proxy*.mjs'
       - '.github/workflows/oncall-agent-isolation.yml'
@@ -35,8 +37,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Scrub, on-call texts and token proxy unit tests
-        run: node --test scripts/oncall/scrub-secrets.test.mjs scripts/oncall/i18n.test.mjs scripts/dev-worker/anthropic-proxy.test.mjs
+      - name: Scrub, on-call texts, flag scan modules and token proxy unit tests
+        run: node --test scripts/oncall/scrub-secrets.test.mjs scripts/oncall/i18n.test.mjs scripts/oncall/module-set.test.mjs scripts/dev-worker/anthropic-proxy.test.mjs
 
       - name: Run the agent with a fake token
         env:
