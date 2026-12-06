@@ -72,5 +72,6 @@ phone: after reading it they must know what happened and whether to act, without
 - Each item 2–4 sentences. Usually 600–1500 characters in total, never more than 3000. Not a one-liner, not an
   essay: the essence, the evidence and the action.
 - Concrete, no generic advice. If you are unsure, say so and say what would settle it.
-- Natural {{LANGUAGE}}. Keep code identifiers (flag names, test names, file paths) as they are, but never mix
-  scripts (e.g. Latin and Cyrillic) inside a word.
+- Natural {{LANGUAGE}}, every word of it: the verdict words and the section names too (the English words above
+  only say what they mean; do not copy them unless the report is in English). Keep code identifiers (flag names,
+  test names, file paths) as they are, but never mix scripts (e.g. Latin and Cyrillic) inside a word.
