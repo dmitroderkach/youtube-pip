@@ -179,4 +179,4 @@ With `kevlar_watch_while_v2` the watch page observes its player container with a
 
 ## 19. Dev Chat: A Fast Lane Next to the Worker (moved)
 
-This decision belongs to the dev bot, which now comes from the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template: see its [ARCHITECTURE_DECISIONS.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v0.1.5/docs/ARCHITECTURE_DECISIONS.md).
+This decision belongs to the dev bot, which now comes from the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template: see its [ARCHITECTURE_DECISIONS.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.1/docs/ARCHITECTURE_DECISIONS.md).

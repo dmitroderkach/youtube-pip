@@ -1,10 +1,10 @@
 # The dev worker, its fast lane, the gate, the on-call / Claude Code update schedules and the budget come from the
-# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v0.1.5/docs). youtube-pip keeps its own
+# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v1.0.0-rc.1/docs). youtube-pip keeps its own
 # self-hosted runners (main.tf) and passes their network, image repository and GitHub App in. A new template version
 # arrives as a PR changing the ref below (docs/TEMPLATE_UPDATES.md of the template).
 
 module "stack" {
-  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v0.1.5"
+  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v1.0.0-rc.1"
 
   project_name = var.project_name
   environment  = var.environment
@@ -65,6 +65,9 @@ module "stack" {
   template_source_file = "terraform/stack.tf"
   # Subscription to template releases: the scheduler Lambda opens the PR moving the ref above (automation App token)
   template_update_enabled = true
+  # Release candidates too (vX.Y.Z-rc.N, offered only once the template's main contains them): youtube-pip tries them
+  # before the template's final release
+  template_update_prereleases = true
   # Files whose template pins the update PR moves: the module source and the links to the template's docs
   template_update_files = [
     "terraform/stack.tf",
