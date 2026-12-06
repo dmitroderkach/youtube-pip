@@ -10,6 +10,9 @@ on:
       - 'scripts/oncall/run-agent.sh'
       - 'scripts/oncall/agent-settings.json'
       - 'scripts/oncall/scrub-secrets*.mjs'
+      - 'scripts/oncall/i18n.test.mjs'
+      - 'scripts/oncall/lib/i18n.mjs'
+      - 'scripts/oncall/investigate-prompt.md'
       - 'scripts/dev-worker/anthropic-proxy*.mjs'
       - '.github/workflows/oncall-agent-isolation.yml'
       - '.github/workflows/e2e-manual.yml'
@@ -32,8 +35,8 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Scrub and token proxy unit tests
-        run: node --test scripts/oncall/scrub-secrets.test.mjs scripts/dev-worker/anthropic-proxy.test.mjs
+      - name: Scrub, on-call texts and token proxy unit tests
+        run: node --test scripts/oncall/scrub-secrets.test.mjs scripts/oncall/i18n.test.mjs scripts/dev-worker/anthropic-proxy.test.mjs
 
       - name: Run the agent with a fake token
         env:

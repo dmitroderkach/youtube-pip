@@ -8,8 +8,8 @@ locals {
 
 # Role of the on-call runner tasks (runner-oncall): only scheduled / manual / push runs of main get them (dispatcher
 # check). It may get a short-lived GitHub App token for a PR (oncall-schedule Lambda, action app_token) and ask the
-# owner to publish an image (dev-ops Lambda, which sends the ✅ button), and put the on-call agent's transcript into the
-# dev worker's state bucket (oncall/).
+# owner to publish an image (dev-ops Lambda, which sends the ✅ button), put the on-call agent's transcript into the
+# dev worker's state bucket (oncall/) and read the chat language there (state/settings.json).
 resource "aws_iam_role" "oncall_task" {
   name                 = "${local.name_prefix}-oncall-task-role"
   permissions_boundary = module.stack.project_boundary_arn
@@ -41,6 +41,12 @@ resource "aws_iam_role_policy" "oncall_task" {
         Effect   = "Allow"
         Action   = "s3:PutObject"
         Resource = "arn:aws:s3:::${module.stack.state_bucket}/oncall/*"
+      },
+      {
+        # The owner's chat language for the report (scripts/oncall/chat-language.mjs): exactly the settings file
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "arn:aws:s3:::${module.stack.state_bucket}/state/settings.json"
       }
     ]
   })
