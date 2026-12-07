@@ -65,9 +65,8 @@ module "stack" {
   template_source_file = "terraform/stack.tf"
   # Subscription to template releases: the scheduler Lambda opens the PR moving the ref above (automation App token)
   template_update_enabled = true
-  # Release candidates too (vX.Y.Z-rc.N, offered only once the template's main contains them): youtube-pip tries them
-  # before the template's final release
-  template_update_prereleases = true
+  # Final releases only (the template's default): no release candidates (vX.Y.Z-rc.N) since the template's v1.0.0
+  template_update_prereleases = false
   # Files whose template pins the update PR moves: the module source and the links to the template's docs
   template_update_files = [
     "terraform/stack.tf",
