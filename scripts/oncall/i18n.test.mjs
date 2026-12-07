@@ -2,14 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import {
-  CATALOGUES,
-  DEFAULT_LANGUAGE,
-  LANGUAGES,
-  languageFromSettings,
-  supportedLanguage,
-  t,
-} from './lib/i18n.mjs';
+import { CATALOGUES, DEFAULT_LANGUAGE, LANGUAGES, supportedLanguage, t } from './lib/i18n.mjs';
 
 const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -31,28 +24,13 @@ test('every language has a catalogue and the same keys and placeholders as Engli
   }
 });
 
-test('the chat language comes from shared.language, English when the chat never chose one', () => {
-  assert.equal(languageFromSettings({ shared: { language: 'pl' } }), 'pl');
-  assert.equal(languageFromSettings({ shared: { language: 'uk' } }), 'uk');
-  assert.equal(languageFromSettings({ shared: {} }), DEFAULT_LANGUAGE);
-  assert.equal(languageFromSettings({}), DEFAULT_LANGUAGE);
-  assert.equal(languageFromSettings(null), DEFAULT_LANGUAGE);
-  assert.equal(DEFAULT_LANGUAGE, 'en');
-});
-
-test('a language without a catalogue fails instead of reporting in another one', () => {
-  assert.throws(
-    () => languageFromSettings({ shared: { language: 'de' } }),
-    /has no on-call catalogue/
-  );
-});
-
 test('texts fill their placeholders; an unknown or missing language reads English', () => {
   assert.equal(t('pl', 'reason.failed', { n: 3 }), '3 nie przeszło');
-  assert.equal(t('uk', 'header.reason', { reasons: 'x' }), 'Причина: x');
+  assert.equal(t('uk', 'header.title', { result: 'успіх' }), 'Щоденні e2e: успіх');
   assert.equal(t(undefined, 'reason.flaky', { n: 1 }), '1 flaky');
-  assert.equal(t('', 'failure.title'), '🔴 The on-call broke');
+  assert.equal(t('', 'header.no_results'), 'no e2e results');
   assert.equal(supportedLanguage('de'), 'en');
+  assert.equal(DEFAULT_LANGUAGE, 'en');
   assert.throws(() => t('en', 'no.such.key'), /no on-call text/);
 });
 

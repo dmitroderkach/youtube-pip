@@ -1,0 +1,32 @@
+name: On-call tests
+
+# Unit tests of the on-call's own scripts (docs/ONCALL.md): the texts in the chat languages and the investigation
+# prompt's language placeholder (i18n.test.mjs), the flag scan's module-set loader (module-set.test.mjs). The agent run
+# itself and its isolation are the ai-dev-bot template's, tested there.
+on:
+  pull_request:
+    paths:
+      - 'scripts/oncall/**'
+      - '.github/workflows/oncall-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: On-call unit tests
+        run: node --test scripts/oncall/*.test.mjs

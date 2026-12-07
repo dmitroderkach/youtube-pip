@@ -37,16 +37,31 @@ resource "aws_iam_role_policy" "oncall_task" {
         Resource = [local.oncall_schedule_function_arn, local.dev_ops_function_arn]
       },
       {
-        # The on-call agent's transcript (docs/ONCALL.md, "Agent isolation"): write-only, its own prefix
+        # The template's agent run with `aws-credentials: runner` (ai-dev-bot docs/ONCALL.md, "AWS credentials"): the
+        # rights of the stack's ci role, which this stack does not create (ci_oidc_enabled = false). The on-call secret
+        # (the Claude token, the bot, the chat), read inside the template's own step processes only
+        Effect   = "Allow"
+        Action   = "secretsmanager:GetSecretValue"
+        Resource = data.aws_secretsmanager_secret.oncall.arn
+      },
+      {
+        # The agent's transcript: write-only, its own prefix
         Effect   = "Allow"
         Action   = "s3:PutObject"
         Resource = "arn:aws:s3:::${module.stack.state_bucket}/oncall/*"
       },
       {
-        # The owner's chat language for the report (scripts/oncall/chat-language.mjs): exactly the settings file
+        # The owner's chat language (the template's chat-language action): exactly the settings file
         Effect   = "Allow"
         Action   = "s3:GetObject"
         Resource = "arn:aws:s3:::${module.stack.state_bucket}/state/settings.json"
+      },
+      {
+        # Limited to that key, so a missing settings file reads as NoSuchKey (English), not AccessDenied
+        Effect    = "Allow"
+        Action    = "s3:ListBucket"
+        Resource  = "arn:aws:s3:::${module.stack.state_bucket}"
+        Condition = { StringEquals = { "s3:prefix" = "state/settings.json" } }
       }
     ]
   })

@@ -1,16 +1,18 @@
 /**
- * On-call "Decide" step (e2e-manual.yml): why the run needs a report, in the chat language. Writes oncall/reasons.txt
- * and `report=true|false` to GITHUB_OUTPUT. Env: CHAT_LANGUAGE, FORCE_REPORT, FLAGS_OUTCOME.
+ * On-call "Decide" step (e2e-manual.yml): whether the run needs a report and why, in the chat language. Writes
+ * oncall/decision for the template's agent run (docs/ONCALL.md): one `report=yes|no` line and a `reason=<text>` line
+ * per reason. A manual run's force_report is the agent run's `report: always`, which adds its own reason.
+ * Env: CHAT_LANGUAGE (the template's chat-language action), FLAGS_OUTCOME (needs.flags.result).
  * Usage: node scripts/oncall/decide.mjs
  */
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { t } from './lib/i18n.mjs';
 
 const language = process.env.CHAT_LANGUAGE;
 const readJson = (path, fallback) =>
   existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
 
-const r = readJson('oncall/results-summary.json');
+const r = readJson('oncall/results-summary.json', { found: false, failed: [], flaky: [] });
 const f = readJson('oncall/flags/flags.json', null);
 const reasons = [];
 if (!r.found) reasons.push(t(language, 'reason.no_results'));
@@ -23,9 +25,11 @@ if (f && f.newFlags.length) reasons.push(t(language, 'reason.new_flags', { n: f.
 const culprits = readJson('oncall/culprits/summary.json', []);
 const carriedChecked = culprits.filter((c) => c.carriedFrom && c.result !== 'skipped_limit').length;
 if (carriedChecked) reasons.push(t(language, 'reason.carried', { n: carriedChecked }));
-if (process.env.FORCE_REPORT === 'true') reasons.push(t(language, 'reason.forced'));
 
 console.log(reasons.length ? `report: ${reasons.join(', ')}` : 'all good, no report');
-if (process.env.GITHUB_OUTPUT)
-  appendFileSync(process.env.GITHUB_OUTPUT, `report=${reasons.length ? 'true' : 'false'}\n`);
-writeFileSync('oncall/reasons.txt', reasons.join(', '));
+writeFileSync(
+  'oncall/decision',
+  [`report=${reasons.length ? 'yes' : 'no'}`, ...reasons.map((reason) => `reason=${reason}`)].join(
+    '\n'
+  ) + '\n'
+);

@@ -1,20 +1,19 @@
 /**
- * On-call "Compose message" step (e2e-manual.yml): the Telegram message in the chat language: the header (run result,
- * counts, reasons, run link), the deterministic flag culprit lines, the investigation report (or the raw results when
- * it failed), the flags not probed and the line to continue in Claude Code. Writes oncall/message.txt.
- * Env: CHAT_LANGUAGE, RUN_URL, E2E_RESULT.
+ * On-call "Compose message" step (e2e-manual.yml): youtube-pip's own sections of the report, in the chat language, for
+ * the template's agent run (docs/ONCALL.md), which adds the title, the reasons, the run link, the agent's report and
+ * the line to continue with the dev worker. Writes oncall/message-extra.txt (the e2e result and counts, the
+ * deterministic flag culprit lines, the flags not probed) and oncall/fallback.txt (the raw failed / flaky lines, shown
+ * when the investigation produced nothing). Env: CHAT_LANGUAGE, E2E_RESULT.
  * Usage: node scripts/oncall/compose-message.mjs
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { LANGUAGES, supportedLanguage, t } from './lib/i18n.mjs';
 
 const language = supportedLanguage(process.env.CHAT_LANGUAGE);
-const runUrl = process.env.RUN_URL;
 const readJson = (path, fallback) =>
   existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
-const readText = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
 
-const r = readJson('oncall/results-summary.json');
+const r = readJson('oncall/results-summary.json', { found: false, failed: [], flaky: [] });
 const e2e = process.env.E2E_RESULT;
 const result = ['success', 'failure', 'cancelled', 'skipped'].includes(e2e)
   ? t(language, `result.${e2e}`)
@@ -23,16 +22,11 @@ const header =
   `${t(language, 'header.title', { result })}\n` +
   (r.found
     ? `${t(language, 'header.counts', { total: r.total, passed: r.passed, failed: r.failed.length, flaky: r.flaky.length })}\n`
-    : `${t(language, 'header.no_results')}\n`) +
-  `${t(language, 'header.reason', { reasons: readText('oncall/reasons.txt') || '?' })}\n` +
-  `${runUrl}\n\n`;
+    : `${t(language, 'header.no_results')}\n`);
 
-const report = readText('oncall/report.txt').trim();
-const fallback =
-  `${t(language, 'report.fallback')}\n` +
-  [...r.failed, ...r.flaky]
-    .map((test) => `${test.status} [${test.project}] ${test.title}: ${test.error.split('\n')[0]}`)
-    .join('\n');
+const fallback = [...r.failed, ...r.flaky]
+  .map((test) => `${test.status} [${test.project}] ${test.title}: ${test.error.split('\n')[0]}`)
+  .join('\n');
 
 // Flags not probed: always stated, independent of the investigation text
 const probe = readJson('oncall/probe/summary.json', null);
@@ -42,10 +36,10 @@ const nonBoolean = (probe?.skipped ?? [])
   .map((x) => x.flag);
 const probeNote =
   (overLimit.length
-    ? `\n\n${t(language, 'probe.over_limit', { limit: probe.probed.length, flags: overLimit.join(', ') })}`
+    ? `\n${t(language, 'probe.over_limit', { limit: probe.probed.length, flags: overLimit.join(', ') })}`
     : '') +
   (nonBoolean.length
-    ? `\n\n${t(language, 'probe.non_boolean', { flags: nonBoolean.join(', ') })}`
+    ? `\n${t(language, 'probe.non_boolean', { flags: nonBoolean.join(', ') })}`
     : '');
 
 // Flag culprits (scripts/oncall/confirm-flag-culprit.mjs): deterministic, independent of the investigation
@@ -97,15 +91,12 @@ const culpritLines = culprits.filter((c) => c.result !== 'skipped_limit').map(cu
 const culpritsSkipped = culprits.filter((c) => c.result === 'skipped_limit').map(testName);
 const culpritNote =
   culpritLines.length || culpritsSkipped.length
-    ? culpritLines.join('\n') +
+    ? '\n' +
+      culpritLines.join('\n') +
       (culpritsSkipped.length
         ? `${culpritLines.length ? '\n' : ''}${t(language, 'culprit.skipped', { tests: culpritsSkipped.join('; ') })}`
-        : '') +
-      '\n\n'
+        : '')
     : '';
 
-const followUp = `\n\n${t(language, 'follow_up', { url: runUrl })}`;
-writeFileSync(
-  'oncall/message.txt',
-  header + culpritNote + (report || fallback) + probeNote + followUp
-);
+writeFileSync('oncall/message-extra.txt', header + culpritNote + probeNote);
+writeFileSync('oncall/fallback.txt', fallback);

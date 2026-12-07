@@ -377,9 +377,11 @@ resource "aws_ecs_task_definition" "runner" {
   ])
 }
 
-# On-call runner (docs/ONCALL.md): small task for the job that checks the Manual E2E results and scans YouTube
-# experiment flags, with the Telegram / Claude secrets that the CI runner never gets. The dispatcher Lambda only
-# uses it for jobs labelled `oncall` in scheduled / manual runs of the default branch (lambda/worker.py).
+# On-call runner (docs/ONCALL.md): small task for the job that checks the Manual E2E results and runs the ai-dev-bot
+# template's agent run, with the task role that may read the on-call secret, which the CI runner never gets. The
+# secret is not in the task's environment: the template's steps read it into their own processes only, so the job's
+# other steps never see it. The dispatcher Lambda only uses this task for jobs labelled `oncall` in scheduled / manual
+# runs of the default branch (lambda/worker.py).
 resource "aws_ecs_task_definition" "runner_oncall" {
   family                   = "${local.name_prefix}-runner-oncall"
   network_mode             = "awsvpc"
@@ -398,23 +400,7 @@ resource "aws_ecs_task_definition" "runner_oncall" {
         { name = "RUNNER_SCOPE", value = "repo" },
         { name = "EPHEMERAL", value = "1" },
         { name = "DISABLE_AUTO_UPDATE", value = "1" },
-        { name = "RUNNER_IDLE_TIMEOUT_SECONDS", value = tostring(var.runner_idle_timeout_seconds) },
-        # The on-call agent's transcript goes there (oncall/; docs/ONCALL.md, "Agent isolation")
-        { name = "STATE_BUCKET", value = module.stack.state_bucket }
-      ]
-      secrets = [
-        {
-          name      = "CLAUDE_CODE_OAUTH_TOKEN"
-          valueFrom = "${data.aws_secretsmanager_secret.oncall.arn}:claude_code_oauth_token::"
-        },
-        {
-          name      = "TELEGRAM_BOT_TOKEN"
-          valueFrom = "${data.aws_secretsmanager_secret.oncall.arn}:telegram_bot_token::"
-        },
-        {
-          name      = "TELEGRAM_CHAT_ID"
-          valueFrom = "${data.aws_secretsmanager_secret.oncall.arn}:telegram_chat_id::"
-        }
+        { name = "RUNNER_IDLE_TIMEOUT_SECONDS", value = tostring(var.runner_idle_timeout_seconds) }
       ]
       logConfiguration = {
         logDriver = "awslogs"
