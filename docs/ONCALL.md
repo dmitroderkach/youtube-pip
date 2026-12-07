@@ -1,6 +1,6 @@
 # On-call: Daily E2E Watch and YouTube Flag Scan
 
-The on-call frame (schedule, isolated Claude investigation, Telegram report) comes from the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.15/docs/ONCALL.md) template ("Agent runs in a project"): its composite actions `chat-language` and `agent-run`, pinned by the template's tag in `e2e-manual.yml` (the template update moves the pins). This document describes youtube-pip's own steps (the YouTube checks, the decision, its sections of the message) and how its one `oncall` job, on the self-hosted on-call runner, calls the template's.
+The on-call frame (schedule, isolated Claude investigation, Telegram report) comes from the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0/docs/ONCALL.md) template ("Agent runs in a project"): its composite actions `chat-language` and `agent-run`, pinned by the template's tag in `e2e-manual.yml` (the template update moves the pins). This document describes youtube-pip's own steps (the YouTube checks, the decision, its sections of the message) and how its one `oncall` job, on the self-hosted on-call runner, calls the template's.
 
 After every run of the **Manual E2E** workflow (daily at 18:00 Warsaw time and on manual dispatch) an `oncall` job:
 
@@ -48,7 +48,7 @@ Every message ends with a line to continue in Claude Code, in the chat language 
 
 ## Agent isolation
 
-The investigation reads YouTube's bundles and pages, so a prompt injection there is part of the threat model. The template's agent run isolates it ([ai-dev-bot docs/ONCALL.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.15/docs/ONCALL.md), "Agent isolation"): its own Linux user, only a placeholder for the Claude token behind the token proxy, a copy of the repository and of `oncall/`, read-only tools, self-checks before it starts, the transcript scrubbed of secret values and kept in the private state bucket (the task role may only put objects under `oncall/`), never in the public artifacts.
+The investigation reads YouTube's bundles and pages, so a prompt injection there is part of the threat model. The template's agent run isolates it ([ai-dev-bot docs/ONCALL.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0/docs/ONCALL.md), "Agent isolation"): its own Linux user, only a placeholder for the Claude token behind the token proxy, a copy of the repository and of `oncall/`, read-only tools, self-checks before it starts, the transcript scrubbed of secret values and kept in the private state bucket (the task role may only put objects under `oncall/`), never in the public artifacts.
 
 ## Operating
 
@@ -61,4 +61,4 @@ The investigation reads YouTube's bundles and pages, so a prompt injection there
 
 ## Claude Code updates
 
-Claude Code is updated in the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template, not here: the template's weekly job bumps its pins, a published template release reaches this repository as a PR moving the module ref in `terraform/stack.tf` ([TEMPLATE_UPDATES.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.15/docs/TEMPLATE_UPDATES.md); the project's scheduler Lambda opens that PR with the automation App, `template_update_enabled` in `terraform/stack.tf`), and the worker image is built from the template at that ref. The on-call's Claude Code is the template's too: it is pinned in the template's `agent-run` action, and the same template update moves the action pins in `e2e-manual.yml`.
+Claude Code is updated in the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template, not here: the template's weekly job bumps its pins, a published template release reaches this repository as a PR moving the module ref in `terraform/stack.tf` ([TEMPLATE_UPDATES.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0/docs/TEMPLATE_UPDATES.md); the project's scheduler Lambda opens that PR with the automation App, `template_update_enabled` in `terraform/stack.tf`), and the worker image is built from the template at that ref. The on-call's Claude Code is the template's too: it is pinned in the template's `agent-run` action, and the same template update moves the action pins in `e2e-manual.yml`.
