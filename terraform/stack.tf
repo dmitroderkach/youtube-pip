@@ -1,10 +1,10 @@
 # The dev worker, its fast lane, the gate, the on-call / Claude Code update schedules and the budget come from the
-# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v1.0.0-rc.11/docs). youtube-pip keeps its own
+# ai-dev-bot template (docs: https://github.com/dmitroderkach/ai-dev-bot/tree/v1.0.0-rc.12/docs). youtube-pip keeps its own
 # self-hosted runners (main.tf) and passes their network, image repository and GitHub App in. A new template version
 # arrives as a PR changing the ref below (docs/TEMPLATE_UPDATES.md of the template).
 
 module "stack" {
-  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v1.0.0-rc.11"
+  source = "git::https://github.com/dmitroderkach/ai-dev-bot.git//modules/stack?ref=v1.0.0-rc.12"
 
   project_name = var.project_name
   environment  = var.environment
