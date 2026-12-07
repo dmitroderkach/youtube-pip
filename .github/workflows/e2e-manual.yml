@@ -280,7 +280,7 @@ jobs:
       # template: the owner's chat language (/language) for the project's own texts
       - name: Chat language
         id: language
-        uses: dmitroderkach/ai-dev-bot/.github/actions/chat-language@v1.0.0-rc.14
+        uses: dmitroderkach/ai-dev-bot/.github/actions/chat-language@v1.0.0-rc.15
         with:
           aws-credentials: runner
           aws-region: ${{ vars.AWS_REGION }}
@@ -309,7 +309,7 @@ jobs:
       - name: Agent run
         id: agent
         if: ${{ !cancelled() }}
-        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.14
+        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.15
         with:
           instructions: scripts/oncall/investigate-prompt.md
           report: ${{ inputs.force_report && 'always' || 'decision' }}
@@ -328,7 +328,7 @@ jobs:
       - name: Send the report
         id: send
         if: ${{ !cancelled() && steps.agent.outputs.report == 'true' }}
-        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.14
+        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.15
         with:
           mode: send
 
@@ -371,7 +371,7 @@ jobs:
       # Its own settings count only when the agent run did not start
       - name: Report on-call failure
         if: ${{ failure() && steps.send.outcome != 'success' }}
-        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.14
+        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.15
         with:
           mode: failure
           title: YouTube PiP
