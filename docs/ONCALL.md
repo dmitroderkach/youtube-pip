@@ -1,6 +1,6 @@
 # On-call: Daily E2E Watch and YouTube Flag Scan
 
-The on-call frame (schedule, isolated Claude investigation, Telegram report) also exists generically in the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.12/docs/ONCALL.md) template; this document describes youtube-pip's own on-call with its YouTube steps, which runs on the self-hosted on-call runner.
+The on-call frame (schedule, isolated Claude investigation, Telegram report) also exists generically in the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.13/docs/ONCALL.md) template; this document describes youtube-pip's own on-call with its YouTube steps, which runs on the self-hosted on-call runner.
 
 After every run of the **Manual E2E** workflow (daily at 18:00 Warsaw time and on manual dispatch) an `oncall` job:
 
@@ -67,4 +67,4 @@ The investigation reads YouTube's bundles and pages, so a prompt injection there
 
 ## Claude Code updates
 
-Claude Code is updated in the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template, not here: the template's weekly job bumps its pins, a published template release reaches this repository as a PR moving the module ref in `terraform/stack.tf` ([TEMPLATE_UPDATES.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.12/docs/TEMPLATE_UPDATES.md); the project's scheduler Lambda opens that PR with the automation App, `template_update_enabled` in `terraform/stack.tf`), and the worker image is built from the template at that ref. The on-call CLI pin of this repository (`scripts/oncall/run-agent.sh @anthropic-ai/claude-code@<version>` in `e2e-manual.yml`) is kept by hand until the on-call moves to the template's frame.
+Claude Code is updated in the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template, not here: the template's weekly job bumps its pins, a published template release reaches this repository as a PR moving the module ref in `terraform/stack.tf` ([TEMPLATE_UPDATES.md](https://github.com/dmitroderkach/ai-dev-bot/blob/v1.0.0-rc.13/docs/TEMPLATE_UPDATES.md); the project's scheduler Lambda opens that PR with the automation App, `template_update_enabled` in `terraform/stack.tf`), and the worker image is built from the template at that ref. The on-call CLI pin of this repository (`scripts/oncall/run-agent.sh @anthropic-ai/claude-code@<version>` in `e2e-manual.yml`) is kept by hand until the on-call moves to the template's frame.
