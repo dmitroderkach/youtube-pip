@@ -204,7 +204,8 @@ jobs:
   # moves) investigates with Claude, isolated and read-only, and sends the report to the chat. One job on the `oncall`
   # runner, which the dispatcher only starts for scheduled / manual runs of main; the template's steps use the runner's
   # own AWS credentials (its task role; this stack has no ci role: ci_oidc_enabled = false) and read the on-call secret
-  # inside their own processes only.
+  # inside their own processes only. The stack's values come from the repository variables of the template's setup
+  # (ai-dev-bot docs/SETUP.md, step 7): AWS_REGION, STATE_BUCKET, ONCALL_SECRET_NAME.
   oncall:
     needs: [e2e, flags]
     if: always()
@@ -260,14 +261,30 @@ jobs:
           name: flags
           path: oncall
 
+      # project: the stack's values for the template's steps; a missing one fails here with its name
+      - name: Repository variables
+        env:
+          AWS_REGION_VAR: ${{ vars.AWS_REGION }}
+          STATE_BUCKET_VAR: ${{ vars.STATE_BUCKET }}
+          ONCALL_SECRET_NAME_VAR: ${{ vars.ONCALL_SECRET_NAME }}
+        run: |
+          missing=""
+          [ -n "$AWS_REGION_VAR" ] || missing="$missing AWS_REGION"
+          [ -n "$STATE_BUCKET_VAR" ] || missing="$missing STATE_BUCKET"
+          [ -n "$ONCALL_SECRET_NAME_VAR" ] || missing="$missing ONCALL_SECRET_NAME"
+          if [ -n "$missing" ]; then
+            echo "::error::Repository variables not set:$missing (Settings → Secrets and variables → Actions → Variables; docs/ONCALL.md)"
+            exit 1
+          fi
+
       # template: the owner's chat language (/language) for the project's own texts
       - name: Chat language
         id: language
         uses: dmitroderkach/ai-dev-bot/.github/actions/chat-language@v1.0.0-rc.14
         with:
           aws-credentials: runner
-          aws-region: eu-central-1
-          state-bucket: youtube-pip-prod-dev-worker-state-387568562943
+          aws-region: ${{ vars.AWS_REGION }}
+          state-bucket: ${{ vars.STATE_BUCKET }}
 
       # project
       - name: Summarize results
@@ -303,9 +320,9 @@ jobs:
             probe/summary.json
             culprits/summary.json
           aws-credentials: runner
-          aws-region: eu-central-1
-          oncall-secret: youtube-pip-oncall
-          state-bucket: youtube-pip-prod-dev-worker-state-387568562943
+          aws-region: ${{ vars.AWS_REGION }}
+          oncall-secret: ${{ vars.ONCALL_SECRET_NAME }}
+          state-bucket: ${{ vars.STATE_BUCKET }}
 
       # template: the report to the chat and the artifact `oncall` (the step name: both lanes look for it)
       - name: Send the report
@@ -359,6 +376,6 @@ jobs:
           mode: failure
           title: YouTube PiP
           aws-credentials: runner
-          aws-region: eu-central-1
-          oncall-secret: youtube-pip-oncall
-          state-bucket: youtube-pip-prod-dev-worker-state-387568562943
+          aws-region: ${{ vars.AWS_REGION }}
+          oncall-secret: ${{ vars.ONCALL_SECRET_NAME }}
+          state-bucket: ${{ vars.STATE_BUCKET }}
