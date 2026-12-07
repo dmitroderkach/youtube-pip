@@ -199,30 +199,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # On-call (docs/ONCALL.md): after every run, summarize the results, let Claude investigate regressions / new flags
-  # and send the finding to Telegram. Runs on the `oncall` runner (Telegram / Claude secrets from AWS Secrets
-  # Manager), which the dispatcher only starts for scheduled / manual runs of main.
+  # On-call (docs/ONCALL.md): after every run, summarize the results and decide whether the owner should hear about
+  # them; the ai-dev-bot template's agent run (its composite actions, by the template's tag, which the template update
+  # moves) investigates with Claude, isolated and read-only, and sends the report to the chat. One job on the `oncall`
+  # runner, which the dispatcher only starts for scheduled / manual runs of main; the template's steps use the runner's
+  # own AWS credentials (its task role; this stack has no ci role: ci_oidc_enabled = false) and read the on-call secret
+  # inside their own processes only. The stack's values come from the repository variables of the template's setup
+  # (ai-dev-bot docs/SETUP.md, step 7): AWS_REGION, STATE_BUCKET, ONCALL_SECRET_NAME.
   oncall:
     needs: [e2e, flags]
     if: always()
     runs-on: [self-hosted, fargate, oncall]
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
 
     steps:
+      # project
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
+      # project
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: '24'
 
-      - name: Chat language
-        # The owner's chat language (/language: shared.language in the state bucket's settings; docs/ONCALL.md,
-        # "Language"): every text of the report and the investigation follow it
-        id: lang
-        run: node scripts/oncall/chat-language.mjs
+      # project: the template's steps read the on-call secret with the AWS CLI. The runner image has it
+      # (terraform/runner/Dockerfile); an older image gets it here, so the report and the failure notice still go out
+      - name: AWS CLI
+        run: |
+          if command -v aws >/dev/null; then aws --version; exit 0; fi
+          curl -fsSL -o "$RUNNER_TEMP/awscliv2.zip" https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+          unzip -q "$RUNNER_TEMP/awscliv2.zip" -d "$RUNNER_TEMP"
+          sudo "$RUNNER_TEMP/aws/install"
+          rm -rf "$RUNNER_TEMP/aws" "$RUNNER_TEMP/awscliv2.zip"
+          aws --version
 
+      # project: the results of the e2e and flags jobs into oncall/
       - name: Download e2e results
         uses: actions/download-artifact@v7
         continue-on-error: true
@@ -244,62 +261,78 @@ jobs:
           name: flags
           path: oncall
 
+      # project: the stack's values for the template's steps; a missing one fails here with its name
+      - name: Repository variables
+        env:
+          AWS_REGION_VAR: ${{ vars.AWS_REGION }}
+          STATE_BUCKET_VAR: ${{ vars.STATE_BUCKET }}
+          ONCALL_SECRET_NAME_VAR: ${{ vars.ONCALL_SECRET_NAME }}
+        run: |
+          missing=""
+          [ -n "$AWS_REGION_VAR" ] || missing="$missing AWS_REGION"
+          [ -n "$STATE_BUCKET_VAR" ] || missing="$missing STATE_BUCKET"
+          [ -n "$ONCALL_SECRET_NAME_VAR" ] || missing="$missing ONCALL_SECRET_NAME"
+          if [ -n "$missing" ]; then
+            echo "::error::Repository variables not set:$missing (Settings → Secrets and variables → Actions → Variables; docs/ONCALL.md)"
+            exit 1
+          fi
+
+      # template: the owner's chat language (/language) for the project's own texts
+      - name: Chat language
+        id: language
+        uses: dmitroderkach/ai-dev-bot/.github/actions/chat-language@v1.0.0-rc.14
+        with:
+          aws-credentials: runner
+          aws-region: ${{ vars.AWS_REGION }}
+          state-bucket: ${{ vars.STATE_BUCKET }}
+
+      # project
       - name: Summarize results
         run: node scripts/oncall/summarize-results.mjs oncall/e2e/results.json oncall/results-summary.json
 
+      # project: oncall/decision (report=yes|no and the reasons in the chat language)
       - name: Decide
-        id: decide
         env:
-          CHAT_LANGUAGE: ${{ steps.lang.outputs.language }}
-          FORCE_REPORT: ${{ inputs.force_report || false }}
+          CHAT_LANGUAGE: ${{ steps.language.outputs.language }}
           FLAGS_OUTCOME: ${{ needs.flags.result }}
         run: node scripts/oncall/decide.mjs
 
-      - name: Investigate (Claude Code, read-only)
-        if: steps.decide.outputs.report == 'true'
-        continue-on-error: true
-        env:
-          CHAT_LANGUAGE: ${{ steps.lang.outputs.language }}
-        run: |
-          # It reads data downloaded from YouTube: its own Linux user with only its Claude token, a copy of the repository
-          # and inputs, read-only tools, no network / shell (scripts/oncall/run-agent.sh; docs/ONCALL.md, "Agent isolation")
-          status=0
-          # The prompt asks for the report in the chat language
-          node scripts/oncall/render-prompt.mjs scripts/oncall/investigate-prompt.md "$RUNNER_TEMP/investigate-prompt.md"
-          bash scripts/oncall/run-agent.sh @anthropic-ai/claude-code@2.1.332 "$RUNNER_TEMP/investigate-prompt.md" \
-            oncall/claude-transcript.jsonl || status=$?
-          # Secret values out of its output first, whatever happened (scripts/oncall/scrub-secrets.mjs)
-          node scripts/oncall/scrub-secrets.mjs oncall/claude-transcript.jsonl
-          # The final message is the report; the transcript goes to the private state bucket (next step), not the artifact
-          node -e '
-            const fs = require("fs");
-            const lines = fs.readFileSync("oncall/claude-transcript.jsonl", "utf8").split("\n").filter(Boolean);
-            const result = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } })
-              .filter((e) => e && e.type === "result").pop();
-            if (result && typeof result.result === "string") fs.writeFileSync("oncall/report.txt", result.result);
-          '
-          exit "$status"
-
-      - name: Keep the transcript (private state bucket)
-        # For follow-up investigations (the dev worker; CLAUDE.md, On-call): tool results hold whole bundles and logs,
-        # and the repository is public, so it is not an artifact
-        if: steps.decide.outputs.report == 'true' && hashFiles('oncall/claude-transcript.jsonl') != ''
-        continue-on-error: true
-        run: node scripts/oncall/s3-put.mjs oncall/claude-transcript.jsonl "${{ github.run_id }}/claude-transcript.jsonl"
-
+      # project: its own sections of the message (oncall/message-extra.txt) and the raw lines (oncall/fallback.txt)
       - name: Compose message
-        if: steps.decide.outputs.report == 'true'
         env:
-          CHAT_LANGUAGE: ${{ steps.lang.outputs.language }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CHAT_LANGUAGE: ${{ steps.language.outputs.language }}
           E2E_RESULT: ${{ needs.e2e.result }}
         run: node scripts/oncall/compose-message.mjs
 
-      - name: Send to Telegram
-        id: send
-        if: steps.decide.outputs.report == 'true'
-        run: node scripts/oncall/telegram-send.mjs oncall/message.txt
+      # template: the decision, Claude Code (read-only, isolated), the transcript to the private state bucket. Its
+      # settings hold for the two parts below
+      - name: Agent run
+        id: agent
+        if: ${{ !cancelled() }}
+        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.14
+        with:
+          instructions: scripts/oncall/investigate-prompt.md
+          report: ${{ inputs.force_report && 'always' || 'decision' }}
+          title: YouTube PiP
+          public-files: |
+            results-summary.json
+            flags/flags.json
+            probe/summary.json
+            culprits/summary.json
+          aws-credentials: runner
+          aws-region: ${{ vars.AWS_REGION }}
+          oncall-secret: ${{ vars.ONCALL_SECRET_NAME }}
+          state-bucket: ${{ vars.STATE_BUCKET }}
 
+      # template: the report to the chat and the artifact `oncall` (the step name: both lanes look for it)
+      - name: Send the report
+        id: send
+        if: ${{ !cancelled() && steps.agent.outputs.report == 'true' }}
+        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.14
+        with:
+          mode: send
+
+      # project
       - name: Keep unprobed flags new
         # Flags over the probe limit are not marked as seen: they come back as new and are probed in the next run
         if: needs.flags.result == 'success'
@@ -314,47 +347,35 @@ jobs:
             console.log(`${later.size} flags left new for the next probe run`);
           '
 
+      # project
       - name: Save flags already reported
         # Only after the report went out (or none was needed), so new flags are not lost when the on-call breaks
-        if: needs.flags.result == 'success' && (steps.decide.outputs.report != 'true' || steps.send.outcome == 'success')
+        if: needs.flags.result == 'success' && (steps.agent.outputs.report != 'true' || steps.send.outcome == 'success')
         uses: actions/cache/save@v5
         with:
           path: oncall/seen-flags.json
           key: oncall-seen-flags-${{ github.run_id }}
 
+      # project
       - name: Save flag culprit checks carried over
         # Like the flags already reported: only after the report went out, so a carried check is never lost
         if: >-
           needs.flags.result == 'success' && hashFiles('oncall/pending-culprits.json') != '' &&
-          (steps.decide.outputs.report != 'true' || steps.send.outcome == 'success')
+          (steps.agent.outputs.report != 'true' || steps.send.outcome == 'success')
         uses: actions/cache/save@v5
         with:
           path: oncall/pending-culprits.json
           key: oncall-pending-culprits-${{ github.run_id }}
 
+      # template: the notice that the run broke before its report went out (the step name: both lanes look for it).
+      # Its own settings count only when the agent run did not start
       - name: Report on-call failure
-        # The on-call itself broke before a message went out (checkout, scripts, Claude, Telegram call): still tell
-        # the owner, so a silent failure never looks like "all good".
-        if: failure()
-        env:
-          # English when the language step itself failed
-          CHAT_LANGUAGE: ${{ steps.lang.outputs.language }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          node scripts/oncall/failure-message.mjs oncall-failure.txt
-          node scripts/oncall/telegram-send.mjs oncall-failure.txt
-
-      - name: Upload on-call output
-        if: always()
-        uses: actions/upload-artifact@v7
+        if: ${{ failure() && steps.send.outcome != 'success' }}
+        uses: dmitroderkach/ai-dev-bot/.github/actions/agent-run@v1.0.0-rc.14
         with:
-          name: oncall
-          path: |
-            oncall/results-summary.json
-            oncall/flags/flags.json
-            oncall/probe/summary.json
-            oncall/culprits/summary.json
-            oncall/report.txt
-            oncall/message.txt
-          if-no-files-found: ignore
-          retention-days: 14
+          mode: failure
+          title: YouTube PiP
+          aws-credentials: runner
+          aws-region: ${{ vars.AWS_REGION }}
+          oncall-secret: ${{ vars.ONCALL_SECRET_NAME }}
+          state-bucket: ${{ vars.STATE_BUCKET }}

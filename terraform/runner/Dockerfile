@@ -36,6 +36,13 @@ RUN mkdir -p /etc/apt/keyrings \
     && rm -f /etc/apt/sources.list.d/nodesource.list /etc/apt/keyrings/nodesource.gpg \
     && rm -rf /root/.npm /var/lib/apt/lists/*
 
+# AWS CLI v2: the ai-dev-bot template's agent run (the on-call job, aws-credentials: runner) reads the on-call secret
+# with it (docs/ONCALL.md)
+RUN curl -fsSL -o /tmp/awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip \
+    && unzip -q /tmp/awscliv2.zip -d /tmp \
+    && /tmp/aws/install \
+    && rm -rf /tmp/aws /tmp/awscliv2.zip
+
 RUN useradd -m -d /home/runner -s /bin/bash runner
 RUN echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
     && chmod 440 /etc/sudoers.d/runner

@@ -1,8 +1,7 @@
 /**
- * On-call texts in the owner's chat language (docs/ONCALL.md, "Language"). The language is the dev bot's one setting
- * for it: `shared.language` in state/settings.json of the dev worker's state bucket, which `/language` sets
- * (scripts/oncall/chat-language.mjs reads it). The same codes as the ai-dev-bot template's chat languages; English
- * when the chat never chose one, as the template's own default.
+ * youtube-pip's own on-call texts (the decision's reasons, its sections of the report) in the owner's chat language
+ * (docs/ONCALL.md, "Language"). The code comes from the ai-dev-bot template's chat-language action (`/language`'s
+ * `shared.language`); the same codes as the template's chat languages, English for anything else.
  */
 
 export const DEFAULT_LANGUAGE = 'en';
@@ -23,16 +22,13 @@ const MESSAGES = {
     'reason.new_code_flags': '{n} new flags in the code',
     'reason.new_flags': '{n} newly rolled-out flags',
     'reason.carried': '{n} flag checks carried over from earlier runs',
-    'reason.forced': 'run by hand with force_report',
     'result.success': 'success',
     'result.failure': 'failure',
     'result.cancelled': 'cancelled',
     'result.skipped': 'skipped',
-    'header.title': 'YouTube PiP — daily e2e ({result})',
+    'header.title': 'Daily e2e: {result}',
     'header.counts': '{total} tests: {passed} passed, {failed} failed, {flaky} flaky',
     'header.no_results': 'no e2e results',
-    'header.reason': 'Reason: {reasons}',
-    'report.fallback': "Claude's investigation failed; raw data:",
     'probe.over_limit':
       '⏳ Not run through the tests (limit {limit} per run, they come in the next runs): {flags}',
     'probe.non_boolean': 'ℹ️ Not run (non-boolean values): {flags}',
@@ -48,11 +44,6 @@ const MESSAGES = {
     'culprit.no_suspects': '🔎 {test}: the page had no relevant flags',
     'culprit.skipped':
       '⏳ Not checked for flags (limit per run, checked in the next runs): {tests}',
-    follow_up:
-      'Continue in Claude Code (in the youtube-pip repository): Investigate the on-call run {url}',
-    'failure.title': '🔴 The on-call broke',
-    'failure.body':
-      'The oncall job failed before the report went out; the e2e results and the flags were not checked.',
   },
   uk: {
     'reason.no_results': 'немає результатів e2e',
@@ -62,16 +53,13 @@ const MESSAGES = {
     'reason.new_code_flags': '{n} нових прапорців у коді',
     'reason.new_flags': '{n} нових розкочених прапорців',
     'reason.carried': '{n} перевірок прапорців з попередніх прогонів',
-    'reason.forced': 'запуск вручну з force_report',
     'result.success': 'успіх',
     'result.failure': 'провал',
     'result.cancelled': 'скасовано',
     'result.skipped': 'пропущено',
-    'header.title': 'YouTube PiP — щоденні e2e ({result})',
+    'header.title': 'Щоденні e2e: {result}',
     'header.counts': '{total} тестів: {passed} пройшли, {failed} впали, {flaky} флейкі',
     'header.no_results': 'результатів e2e немає',
-    'header.reason': 'Причина: {reasons}',
-    'report.fallback': 'Розслідування Claude не вдалося; сирі дані:',
     'probe.over_limit':
       '⏳ Не прогнано тестами (ліміт {limit} за прогін, будуть у наступних): {flags}',
     'probe.non_boolean': 'ℹ️ Не прогнано (не булеві значення): {flags}',
@@ -88,10 +76,6 @@ const MESSAGES = {
     'culprit.no_suspects': '🔎 {test}: релевантних прапорців на сторінці не було',
     'culprit.skipped':
       '⏳ Не перевірено на прапорці (ліміт за прогін, перевіримо в наступних): {tests}',
-    follow_up: 'Продовжити в Claude Code (у репо youtube-pip): Розбери онкол-прогін {url}',
-    'failure.title': '🔴 Онкол зламався',
-    'failure.body':
-      'Джоба oncall впала до відправки звіту; результати e2e і прапорці не перевірені.',
   },
   pl: {
     'reason.no_results': 'brak wyników e2e',
@@ -101,17 +85,14 @@ const MESSAGES = {
     'reason.new_code_flags': '{n} nowych flag w kodzie',
     'reason.new_flags': '{n} nowo wdrożonych flag',
     'reason.carried': '{n} sprawdzeń flag z poprzednich przebiegów',
-    'reason.forced': 'uruchomienie ręczne z force_report',
     'result.success': 'sukces',
     'result.failure': 'porażka',
     'result.cancelled': 'anulowano',
     'result.skipped': 'pominięto',
-    'header.title': 'YouTube PiP — codzienne e2e ({result})',
+    'header.title': 'Codzienne e2e: {result}',
     'header.counts':
       '{total} testów: {passed} przeszło, {failed} nie przeszło, {flaky} niestabilnych',
     'header.no_results': 'brak wyników e2e',
-    'header.reason': 'Powód: {reasons}',
-    'report.fallback': 'Analiza Claude się nie powiodła; surowe dane:',
     'probe.over_limit':
       '⏳ Nie przetestowano (limit {limit} na przebieg, będą w kolejnych): {flags}',
     'probe.non_boolean': 'ℹ️ Nie przetestowano (wartości inne niż logiczne): {flags}',
@@ -128,11 +109,6 @@ const MESSAGES = {
     'culprit.no_suspects': '🔎 {test}: na stronie nie było istotnych flag',
     'culprit.skipped':
       '⏳ Nie sprawdzono pod kątem flag (limit na przebieg, sprawdzimy w kolejnych): {tests}',
-    follow_up:
-      'Kontynuuj w Claude Code (w repozytorium youtube-pip): Przeanalizuj przebieg dyżuru {url}',
-    'failure.title': '🔴 Dyżur się zepsuł',
-    'failure.body':
-      'Zadanie oncall nie powiodło się przed wysłaniem raportu; wyniki e2e i flagi nie zostały sprawdzone.',
   },
 };
 
@@ -141,22 +117,6 @@ export const CATALOGUES = MESSAGES;
 /** A supported language code, or the default for anything else. */
 export function supportedLanguage(code) {
   return Object.hasOwn(LANGUAGES, code) ? code : DEFAULT_LANGUAGE;
-}
-
-/**
- * The chat language of a parsed state/settings.json (`shared.language`); the default when the chat never chose one.
- * An unknown code is an error: the setting is written by `/language` only, so it means a newer language this
- * repository does not know yet, and the report must not silently go out in another one.
- */
-export function languageFromSettings(settings) {
-  const code = settings && typeof settings === 'object' ? settings.shared?.language : undefined;
-  if (code === undefined || code === null || code === '') return DEFAULT_LANGUAGE;
-  if (!Object.hasOwn(LANGUAGES, code)) {
-    throw new Error(
-      `chat language "${code}" has no on-call catalogue (scripts/oncall/lib/i18n.mjs)`
-    );
-  }
-  return code;
 }
 
 /** The text of `key` in `language`, with `{name}` placeholders filled from `vars`. */
