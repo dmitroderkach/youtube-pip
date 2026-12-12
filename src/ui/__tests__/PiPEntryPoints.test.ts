@@ -709,6 +709,62 @@ describe('PiPEntryPoints', () => {
       expect(list.querySelectorAll(SHORTS_MENU_ITEM)).toHaveLength(1);
     });
 
+    /** A row like YouTube's "Captions": icon, title, its state on a second line and a trailing chevron. */
+    function twoLineRow(): HTMLElement {
+      const row = document.createElement('yt-list-item-view-model');
+      row.className = 'ytListItemViewModelHost ytListItemViewModelTwoLine';
+      const wrap = document.createElement('div');
+      const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      const titleWrap = document.createElement('div');
+      const title = document.createElement('span');
+      title.textContent = 'Captions';
+      titleWrap.appendChild(title);
+      const state = document.createElement('span');
+      state.textContent = 'Off';
+      const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      chevron.setAttribute('class', 'chevron');
+      wrap.append(icon, titleWrap, state, chevron);
+      row.appendChild(wrap);
+      return row;
+    }
+
+    it('"⋮" menu: a two-line first row ("Captions" with its state) is skipped for a plain row', async () => {
+      const { menuButton, dropdown, list } = addShortsMenu();
+      vi.spyOn(dropdown, 'getBoundingClientRect').mockReturnValue(
+        DOMRect.fromRect({ width: 200, height: 300 })
+      );
+      list.prepend(twoLineRow());
+      entryPoints.initialize();
+
+      menuButton.click();
+      await vi.runAllTimersAsync();
+
+      const item = list.querySelector<HTMLElement>(SHORTS_MENU_ITEM)!;
+      expect(item.textContent).toBe(EN_MESSAGES.PIP);
+      expect(item.classList.contains('ytListItemViewModelTwoLine')).toBe(false);
+      expect(item.querySelectorAll('svg')).toHaveLength(1);
+    });
+
+    it('"⋮" menu: with only a two-line row drawn, our copy keeps one label and one icon', async () => {
+      const { menuButton, dropdown, list } = addShortsMenu();
+      vi.spyOn(dropdown, 'getBoundingClientRect').mockReturnValue(
+        DOMRect.fromRect({ width: 200, height: 300 })
+      );
+      list.querySelectorAll('svg').forEach((svg) => svg.remove());
+      list.prepend(twoLineRow());
+      entryPoints.initialize();
+
+      menuButton.click();
+      await vi.runAllTimersAsync();
+
+      const item = list.querySelector<HTMLElement>(SHORTS_MENU_ITEM)!;
+      expect(item.classList.contains('ytListItemViewModelTwoLine')).toBe(true);
+      expect(item.textContent).toBe(EN_MESSAGES.PIP);
+      expect(item.querySelectorAll('svg')).toHaveLength(1);
+      expect(item.querySelector('svg.chevron')).toBeNull();
+      expect(item.querySelector('svg path')).not.toBeNull();
+    });
+
     it('"⋮" menu: YouTube\'s own PiP row is hidden, ours stays', async () => {
       const { menuButton, dropdown, list } = addShortsMenu();
       vi.spyOn(dropdown, 'getBoundingClientRect').mockReturnValue(

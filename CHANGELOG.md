@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.7.4] - 2026-12-12
+
+### Fixed
+
+- **Shorts "⋮" menu: our item read "CaptionsOffPicture-in-picture"**: YouTube added a "Captions" row with its state on a second line ("Off" or the language) and a chevron at the top of the Shorts menu. `PiPEntryPoints` builds its item from a copy of the first row with an icon and looked for the label as the one text element holding the row's whole text; a two-line row has none, so our label was appended after the copied "Captions" and "Off". The item is now copied from a plain row (one label) when the menu has one, and from any row keeps only one label and one icon (a second line and a trailing chevron are removed). Found by the daily on-call (the Shorts context menu e2e test failed in all five flag sets).
+
 ## [2.7.3] - 2026-11-29
 
 ### Fixed
@@ -1272,6 +1278,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **GitHub Actions** for CI/CD and automated releases
 - **Comprehensive documentation** (README, LICENSE, CHANGELOG)
 
+[2.7.4]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.3...refs/tags/v2.7.4
 [2.7.3]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.2...refs/tags/v2.7.3
 [2.7.2]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.1...refs/tags/v2.7.2
 [2.7.1]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.0...refs/tags/v2.7.1

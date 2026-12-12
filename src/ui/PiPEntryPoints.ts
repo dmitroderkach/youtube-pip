@@ -118,6 +118,23 @@ export class PiPEntryPoints {
     return null;
   }
 
+  /** Elements without child elements that hold text, in document order. */
+  private textLeaves(root: HTMLElement): HTMLElement[] {
+    return Array.from(root.querySelectorAll<HTMLElement>('*')).filter(
+      (e) => e.children.length === 0 && (e.textContent?.trim() ?? '') !== ''
+    );
+  }
+
+  /** The row's label when one text element holds the row's whole text (a plain row), else null. */
+  private wholeRowLabel(row: HTMLElement): Nullable<HTMLElement> {
+    const rowText = row.textContent?.trim() ?? '';
+    return (
+      this.textLeaves(row)
+        .reverse()
+        .find((e) => e.textContent?.trim() === rowText) ?? null
+    );
+  }
+
   /**
    * Our item at the top of the Shorts "⋮" menu, built from a copy of YouTube's first row (its inner markup in a plain
    * element: a copied view-model element would render itself empty without its data) with our icon and label.
@@ -129,20 +146,25 @@ export class PiPEntryPoints {
     const rows = Array.from(list.querySelectorAll<HTMLElement>(SELECTORS.LIST_ITEM)).filter(
       (r) => r.style.display !== 'none'
     );
-    const row = rows.find((r) => r.querySelector('svg')) ?? (anyRow ? rows[0] : undefined);
+    // A plain row (one label) first: a row with a second line (e.g. "Captions" with its state "Off") and a trailing
+    // chevron would carry them into our item
+    const drawn = rows.filter((r) => r.querySelector('svg'));
+    const row =
+      drawn.find((r) => this.wholeRowLabel(r)) ?? drawn[0] ?? (anyRow ? rows[0] : undefined);
     if (!row) return false;
     const item = document.createElement('div');
     item.className = `${row.className} ${ENTRY_POINT_CLASSES.SHORTS_MENU_ITEM}`;
     item.setAttribute('role', 'menuitem');
     item.tabIndex = 0;
     for (const child of Array.from(row.childNodes)) item.appendChild(child.cloneNode(true));
-    const rowText = row.textContent?.trim() ?? '';
-    const label = Array.from(item.querySelectorAll<HTMLElement>('*'))
-      .reverse()
-      .find((e) => e.children.length === 0 && (e.textContent?.trim() ?? '') === rowText);
+    const texts = this.textLeaves(item);
+    const label = this.wholeRowLabel(item) ?? texts[0];
     if (label) label.textContent = this.i18n.t('PIP');
     else item.appendChild(document.createTextNode(this.i18n.t('PIP')));
-    const svg = item.querySelector('svg');
+    // Only our label: a second line (the row's state) goes, and every icon but the first (a trailing chevron)
+    texts.filter((e) => e !== label).forEach((e) => e.remove());
+    const [svg, ...trailing] = Array.from(item.querySelectorAll('svg'));
+    trailing.forEach((e) => e.remove());
     if (svg) svg.replaceWith(this.createIcon());
     else item.prepend(this.createIcon());
     item.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
