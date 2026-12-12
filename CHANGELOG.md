@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 
 ### Fixed
 
-- **Shorts "⋮" menu: our item read "CaptionsOffPicture-in-picture"**: YouTube added a "Captions" row with its state on a second line ("Off" or the language) and a chevron at the top of the Shorts menu. `PiPEntryPoints` builds its item from a copy of the first row with an icon and looked for the label as the one text element holding the row's whole text; a two-line row has none, so our label was appended after the copied "Captions" and "Off". The item is now copied from a plain row (one label) when the menu has one, and from any row keeps only one label and one icon (a second line and a trailing chevron are removed). Found by the daily on-call (the Shorts context menu e2e test failed in all five flag sets).
+- **Shorts "⋮" menu: our item read "CaptionsOffPicture-in-picture"**: YouTube added a "Captions" row with its state on a second line ("Off" or the language) and a chevron at the top of the Shorts menu. `PiPEntryPoints` builds its item from a copy of the first row with an icon and looked for the label as the one text element holding the row's whole text; a two-line row has none, so our label was appended after the copied "Captions" and "Off". The item is now copied from a plain row (one label) when the menu has one, and from any row keeps only one label and one icon (a second line and a trailing chevron are removed). The first regression caught by the daily on-call since it runs on the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template's agent (run of 12 December 2026: the Shorts menu e2e test failed in all five flag sets, the report named the cause).
 
 ## [2.7.3] - 2026-11-29
 
