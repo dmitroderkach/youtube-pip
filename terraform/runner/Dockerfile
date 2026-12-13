@@ -3,7 +3,7 @@
 FROM public.ecr.aws/docker/library/ubuntu:24.04
 
 # Keep in sync with https://github.com/actions/runner/releases — old versions are rejected at connect time.
-ARG RUNNER_VERSION=2.338.2
+ARG RUNNER_VERSION=2.339.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
