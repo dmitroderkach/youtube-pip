@@ -623,6 +623,23 @@ describe('PiPEntryPoints', () => {
       expect(document.querySelectorAll(SHORTS_BUTTON)).toHaveLength(1);
     });
 
+    it('"⋮" slot without its id (YouTube\'s trailing button slot): ours goes after it, once', () => {
+      const { right, fullscreen } = addShortsControls();
+      const menu = right.firstElementChild as HTMLElement;
+      menu.removeAttribute('id');
+      menu.className = 'ytdShortsPlayerControlsTrailingButton';
+      entryPoints.initialize();
+      document.dispatchEvent(new Event('pointermove'));
+      document.dispatchEvent(new Event('pointermove'));
+
+      const ours = fullscreen.previousElementSibling as HTMLElement;
+      expect(ours.matches(SHORTS_BUTTON)).toBe(true);
+      expect(ours.previousElementSibling).toBe(menu);
+      // Laid out in that slot's class, which matches the slot selector too: still only one of ours
+      expect(ours.classList.contains('ytdShortsPlayerControlsTrailingButton')).toBe(true);
+      expect(document.querySelectorAll(SHORTS_BUTTON)).toHaveLength(1);
+    });
+
     it('our icon goes into the icon container even before YouTube drew its own icon there', () => {
       const { fullscreen } = addShortsControls();
       const button = fullscreen.querySelector('button')!;
@@ -763,6 +780,28 @@ describe('PiPEntryPoints', () => {
       expect(item.querySelectorAll('svg')).toHaveLength(1);
       expect(item.querySelector('svg.chevron')).toBeNull();
       expect(item.querySelector('svg path')).not.toBeNull();
+    });
+
+    it('"⋮" menu from the trailing button slot (no id); a click on our button opens no menu item', async () => {
+      const { menuButton, dropdown, list } = addShortsMenu();
+      vi.spyOn(dropdown, 'getBoundingClientRect').mockReturnValue(
+        DOMRect.fromRect({ width: 200, height: 300 })
+      );
+      menuButton.removeAttribute('id');
+      menuButton.className = 'ytdShortsPlayerControlsTrailingButton';
+      const ours = document.createElement('div');
+      ours.className = `ytdShortsPlayerControlsTrailingButton ${ENTRY_POINT_CLASSES.SHORTS_BUTTON}`;
+      menuButton.after(ours);
+      mocks.pipManager.open.mockResolvedValue();
+      entryPoints.initialize();
+
+      ours.click();
+      await vi.runAllTimersAsync();
+      expect(list.querySelector(SHORTS_MENU_ITEM)).toBeNull();
+
+      menuButton.querySelector('button')!.click();
+      await vi.runAllTimersAsync();
+      expect(list.firstElementChild?.matches(SHORTS_MENU_ITEM)).toBe(true);
     });
 
     it('"⋮" menu: YouTube\'s own PiP row is hidden, ours stays', async () => {

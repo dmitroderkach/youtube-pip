@@ -93,7 +93,9 @@ export class PiPEntryPoints {
   /** A click on a Shorts "⋮" button: add our item to the menu YouTube opens for it. */
   private onClick = (e: MouseEvent): void => {
     const target = e.target instanceof Element ? e.target : null;
+    // Our button copies the "⋮" slot's class, so it matches the selector too
     if (!target?.closest(SELECTORS.SHORTS_MENU_BUTTON)) return;
+    if (target.closest(`.${ENTRY_POINT_CLASSES.SHORTS_BUTTON}`)) return;
     this.waitForShortsMenu(Date.now() + SHORTS_MENU.WAIT_MS);
   };
 
@@ -393,6 +395,8 @@ export class PiPEntryPoints {
     document
       .querySelectorAll<HTMLElement>(SELECTORS.SHORTS_MENU_BUTTON_SLOT)
       .forEach((menuSlot) => {
+        // Our button is laid out in the "⋮" slot's class, so it matches the slot selector too
+        if (menuSlot.classList.contains(ENTRY_POINT_CLASSES.SHORTS_BUTTON)) return;
         const next = menuSlot.nextElementSibling;
         if (next?.classList.contains(ENTRY_POINT_CLASSES.SHORTS_BUTTON)) return;
         const fullscreen = menuSlot.parentElement?.querySelector<HTMLElement>(

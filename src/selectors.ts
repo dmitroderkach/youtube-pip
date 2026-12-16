@@ -13,18 +13,22 @@ export const SELECTORS = {
   MOVIE_PLAYER_OUTSIDE_MINIPLAYER: '#movie_player:not(ytd-miniplayer-player-container *)',
   SHORTS_PLAYER: '#shorts-player',
   /** Full screen button of a Shorts player's top controls (our PiP button goes before it). */
-  /** "⋮" buttons of a Shorts reel (top controls; action bar). */
-  SHORTS_MENU_BUTTON: 'ytd-shorts #menu-button',
+  /**
+   * "⋮" buttons of a Shorts reel (top controls; action bar). The top controls' one is `#menu-button` or, since YouTube
+   * dropped its id (December 2026), the slot `.ytdShortsPlayerControlsTrailingButton` ("More actions").
+   */
+  SHORTS_MENU_BUTTON: 'ytd-shorts #menu-button, ytd-shorts .ytdShortsPlayerControlsTrailingButton',
   /** Dropdowns YouTube opens for menus (e.g. the Shorts "⋮" menu). */
   POPUP_DROPDOWN: 'ytd-popup-container tp-yt-iron-dropdown',
   /** Row of a view-model list menu (Shorts "⋮" menu). */
   LIST_ITEM: 'yt-list-item-view-model',
   /** Tappable container inside a list menu row (carries the hover highlight). */
   LIST_ITEM_TAPPABLE: '.ytListItemViewModelTappable',
-  /** Slot of the "⋮" button in the Shorts top controls (our PiP button goes right after it). */
   /** Icon container of a YouTube spec button (`yt-button-shape`). */
   SPEC_BUTTON_ICON: '.ytSpecButtonShapeNextIcon',
-  SHORTS_MENU_BUTTON_SLOT: 'ytd-shorts-player-controls #right-controls > #menu-button',
+  /** Slot of the "⋮" button in the Shorts top controls (our PiP button goes right after it): either layout above. */
+  SHORTS_MENU_BUTTON_SLOT:
+    'ytd-shorts-player-controls #right-controls > #menu-button, ytd-shorts-player-controls #right-controls > .ytdShortsPlayerControlsTrailingButton',
   /** Slot of the full screen button next to it (not rendered with web_shorts_hide_fullscreen_and_captions_for_ask). */
   SHORTS_FULLSCREEN_SLOT: ':scope > #fullscreen-button-shape',
   /** <video> element inside the player (query relative to player root) */
