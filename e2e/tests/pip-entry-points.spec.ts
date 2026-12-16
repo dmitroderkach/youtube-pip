@@ -21,6 +21,9 @@ const MENU_ITEM = '.ytpip-open-menuitem';
 const CONTROLS_BUTTON = '.ytpip-open-button';
 const TOOLTIP = '.ytpip-tooltip';
 const SHORTS_BUTTON = '.ytpip-shorts-button';
+/** The "⋮" slot of the Shorts top controls: `#menu-button`, or (since December 2026) the trailing button slot. */
+const SHORTS_MENU_SLOT =
+  '#menu-button, .ytdShortsPlayerControlsTrailingButton:not(.ytpip-shorts-button)';
 const SHORTS_MENU_ITEM = '.ytpip-shorts-menuitem';
 /**
  * Our labels for the page languages the e2e runs see (src/i18n/dictionaries.ts); other languages are only checked
@@ -406,12 +409,15 @@ test.describe('Open PiP from Shorts (controls button, context menu item)', () =>
       .catch(async (error: unknown) => {
         throw new Error(`${String(error)}\nShorts controls: ${await shortsControlsState(page)}`);
       });
-    // Right after "⋮", i.e. left of full screen (when YouTube renders it)
+    // Right after "⋮" (`#menu-button`, or the trailing button slot without an id), i.e. left of full screen (when
+    // YouTube renders it)
     expect(
       await button.evaluate(
-        (b) => b.closest('.ytpip-shorts-button')?.previousElementSibling?.id ?? ''
+        (b, slot) =>
+          b.closest('.ytpip-shorts-button')?.previousElementSibling?.matches(slot) ?? false,
+        SHORTS_MENU_SLOT
       )
-    ).toBe('menu-button');
+    ).toBe(true);
     if (labels) expect(await button.getAttribute('title')).toBe(`${labels.button} (p)`);
     await button.click();
     await closeShortsPiP(page);
@@ -420,7 +426,7 @@ test.describe('Open PiP from Shorts (controls button, context menu item)', () =>
     await page.mouse.move(reel.x + reel.width / 2, reel.y + reel.height / 4);
     await page.mouse.move(reel.x + reel.width / 2 + 20, reel.y + reel.height / 4);
     await page
-      .locator('ytd-shorts-player-controls #menu-button button >> visible=true')
+      .locator(`ytd-shorts-player-controls :is(${SHORTS_MENU_SLOT}) button >> visible=true`)
       .first()
       .click();
     const menuItem = page.locator(`${SHORTS_MENU_ITEM} >> visible=true`).first();

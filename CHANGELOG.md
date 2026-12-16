@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.7.5] - 2026-12-16
+
+### Fixed
+
+- **Shorts: no PiP button in the player's top controls, and no PiP item in their "⋮" menu**: YouTube dropped the `menu-button` id of the "⋮" slot in the Shorts top controls (now a `ytdShortsPlayerControlsTrailingButton` slot, "More actions"). `PiPEntryPoints` found the slot, and the clicks on the "⋮" button, by that id only, so it added no button left of full screen and no item to that menu. Both layouts are recognized now; our button, laid out in the slot's class, is never taken for the slot itself. Caught by the daily on-call on the [ai-dev-bot](https://github.com/dmitroderkach/ai-dev-bot) template's agent (run of 15 December 2026: the Shorts entry points e2e test failed in all six flag sets); the new markup was read from the run's Playwright trace.
+
 ## [2.7.4] - 2026-12-12
 
 ### Fixed
@@ -1278,6 +1284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **GitHub Actions** for CI/CD and automated releases
 - **Comprehensive documentation** (README, LICENSE, CHANGELOG)
 
+[2.7.5]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.4...refs/tags/v2.7.5
 [2.7.4]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.3...refs/tags/v2.7.4
 [2.7.3]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.2...refs/tags/v2.7.3
 [2.7.2]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.1...refs/tags/v2.7.2
