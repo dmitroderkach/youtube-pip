@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.html).
 
+## [2.7.6] - 2026-12-23
+
+### Fixed
+
+- **Switching to another desktop ended full screen and opened the PiP window**: newer Chrome versions open picture-in-picture automatically not only on a tab switch, but also when the browser window gets covered, e.g. on a switch to another desktop, with the tab still active. For a full screen video that moved the player into the PiP window, ended full screen and could bring the browser back on its first desktop. `MediaSessionHandler` now skips Chrome's automatic request (`enterPictureInPictureReason: 'contentoccluded'`) while the page is in full screen. Opening PiP yourself in full screen (context menu item, controls button, key `p`, Chrome's media controls) works as before, and so does automatic PiP outside full screen.
+
 ## [2.7.5] - 2026-12-16
 
 ### Fixed
@@ -1284,6 +1290,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/2.0.0.
 - **GitHub Actions** for CI/CD and automated releases
 - **Comprehensive documentation** (README, LICENSE, CHANGELOG)
 
+[2.7.6]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.5...refs/tags/v2.7.6
 [2.7.5]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.4...refs/tags/v2.7.5
 [2.7.4]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.3...refs/tags/v2.7.4
 [2.7.3]: https://github.com/dmitroderkach/youtube-pip/compare/refs/tags/v2.7.2...refs/tags/v2.7.3

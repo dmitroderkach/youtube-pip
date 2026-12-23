@@ -5,6 +5,8 @@ import { LoggerFactory } from '../logger';
 import { inject, injectable } from '../di';
 
 const PIP_ACTION: ExtendedMediaSessionAction = 'enterpictureinpicture';
+/** Reason of Chrome's automatic PiP (the page got hidden or covered), as opposed to the user's own request. */
+const AUTOMATIC_PIP_REASON: EnterPictureInPictureReason = 'contentoccluded';
 
 /**
  * Handles Media Session API integration
@@ -44,7 +46,11 @@ export class MediaSessionHandler {
     const mediaSession = navigator.mediaSession;
     const originalSetActionHandler = mediaSession.setActionHandler.bind(mediaSession);
 
-    const handler: MediaSessionActionHandler = () => {
+    const handler: MediaSessionActionHandler = (details) => {
+      if (this.isAutomaticInFullscreen(details)) {
+        this.logger.log('Automatic PiP skipped: the page is in full screen');
+        return;
+      }
       this.logger.log('Media session enterpictureinpicture action triggered');
       this.pipManager.open().catch((e) => {
         this.logger.error('Error opening PiP from media session:', e);
@@ -60,6 +66,19 @@ export class MediaSessionHandler {
     }
 
     this.guardActionHandler(mediaSession, originalSetActionHandler);
+  }
+
+  /**
+   * Chrome opens PiP by itself also when its window gets covered, e.g. on a switch to another desktop, with the tab
+   * still active. Moving the player into PiP would end full screen (and take the user back to the browser's desktop),
+   * so a full screen video stays as it is. The user's own request still opens PiP; so does a call without a reason
+   * (Chrome before 142).
+   */
+  private isAutomaticInFullscreen(details?: MediaSessionActionDetails): boolean {
+    return (
+      details?.enterPictureInPictureReason === AUTOMATIC_PIP_REASON &&
+      Boolean(document.fullscreenElement)
+    );
   }
 
   /**

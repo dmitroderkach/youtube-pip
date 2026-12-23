@@ -3,7 +3,8 @@
  */
 
 interface E2EPipApi {
-  trigger(action: string): Promise<void>;
+  /** `reason`: why Chrome calls the handler (enterPictureInPictureReason); none = Chrome before 142. */
+  trigger(action: string, reason?: 'useraction' | 'contentoccluded' | 'other'): Promise<void>;
   has(action: string): boolean;
   ready(): boolean;
 }
