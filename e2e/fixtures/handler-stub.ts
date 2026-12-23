@@ -10,11 +10,12 @@ const scriptPath = join(projectRoot, 'dist/userscript.js');
 /** Handler stub: collects mediaSession.setActionHandler, exposes __E2E_PIP__.trigger/has. Runs in browser. */
 export function initHandlerStub(userscriptBody: string): void {
   function installE2EHandlerStub(): {
-    trigger: (action: string) => Promise<void>;
+    trigger: (action: string, reason?: EnterPictureInPictureReason) => Promise<void>;
     has: (action: string) => boolean;
     ready: () => boolean;
   } {
-    const handlers: Record<string, () => void | Promise<void>> = {};
+    type Handler = (details: MediaSessionActionDetails) => void | Promise<void>;
+    const handlers: Record<string, Handler> = {};
     let stubSetter: unknown = null;
     if (
       typeof navigator !== 'undefined' &&
@@ -24,7 +25,7 @@ export function initHandlerStub(userscriptBody: string): void {
       const original = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
       navigator.mediaSession.setActionHandler = function (action: string, handler: unknown) {
         if (typeof action === 'string' && typeof handler === 'function')
-          handlers[action] = handler as () => void | Promise<void>;
+          handlers[action] = handler as Handler;
         return original(
           action as ExtendedMediaSessionAction,
           handler as MediaSessionActionHandler | null
@@ -33,12 +34,16 @@ export function initHandlerStub(userscriptBody: string): void {
       stubSetter = navigator.mediaSession.setActionHandler;
     }
     const api = {
-      trigger(action: string): Promise<void> {
+      trigger(action: string, reason?: EnterPictureInPictureReason): Promise<void> {
         const fn = handlers[action];
         if (typeof fn !== 'function')
           return Promise.reject(new Error('No handler registered for action: ' + action));
         try {
-          return Promise.resolve(fn() as Promise<void>);
+          const details = {
+            action: action as MediaSessionAction,
+            enterPictureInPictureReason: reason,
+          };
+          return Promise.resolve(fn(details) as Promise<void>);
         } catch (err) {
           return Promise.reject(err);
         }

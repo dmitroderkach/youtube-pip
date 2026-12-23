@@ -20,6 +20,8 @@ import { E2E_SELECTORS } from '../selectors';
 const MENU_ITEM = '.ytpip-open-menuitem';
 const CONTROLS_BUTTON = '.ytpip-open-button';
 const TOOLTIP = '.ytpip-tooltip';
+/** How long an automatic PiP request in full screen gets to (wrongly) open PiP. */
+const AUTOMATIC_PIP_SETTLE_MS = 3_000;
 const SHORTS_BUTTON = '.ytpip-shorts-button';
 /** The "⋮" slot of the Shorts top controls: `#menu-button`, or (since December 2026) the trailing button slot. */
 const SHORTS_MENU_SLOT =
@@ -205,6 +207,33 @@ test.describe('Open PiP from the page (context menu item, controls button)', () 
       await page.locator(MENU_ITEM).click();
       await assertPiPWindowHasPlayer(page);
 
+      await closePiPAndWait(page);
+      await player.waitFor({ state: 'visible' });
+    });
+
+    // Chrome opens PiP by itself also when its window gets covered (a switch to another desktop): in full screen that
+    // would end full screen, so only the user's own request opens PiP there
+    test("full screen: Chrome's automatic PiP is skipped, the user's request opens PiP", async ({
+      videoPageReady: page,
+      assertPiPWindowHasPlayer,
+    }) => {
+      const player = page.locator(E2E_SELECTORS.MOVIE_PLAYER);
+      await player.hover();
+      await page.keyboard.press('f');
+      await page.waitForFunction(() => document.fullscreenElement != null, undefined, {
+        timeout: E2E_WAIT_TIMEOUT_MS,
+      });
+
+      await page.evaluate(() =>
+        window.__E2E_PIP__!.trigger('enterpictureinpicture', 'contentoccluded')
+      );
+      // Longer than opening PiP takes to leave full screen
+      await page.waitForTimeout(AUTOMATIC_PIP_SETTLE_MS);
+      expect(await page.evaluate(() => document.fullscreenElement != null)).toBe(true);
+      expect(await page.evaluate(() => window.documentPictureInPicture?.window == null)).toBe(true);
+
+      await page.evaluate(() => window.__E2E_PIP__!.trigger('enterpictureinpicture', 'useraction'));
+      await assertPiPWindowHasPlayer(page);
       await closePiPAndWait(page);
       await player.waitFor({ state: 'visible' });
     });

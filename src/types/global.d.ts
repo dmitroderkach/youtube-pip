@@ -19,6 +19,16 @@ interface DocumentPictureInPicture {
 type ExtendedMediaSessionAction = MediaSessionAction | 'enterpictureinpicture';
 
 /**
+ * Why Chrome (142+) calls the enterpictureinpicture handler: the user asked for PiP in the browser's UI (media
+ * controls), or Chrome itself did because the page is hidden or covered (automatic PiP).
+ */
+type EnterPictureInPictureReason = 'useraction' | 'contentoccluded' | 'other';
+
+interface MediaSessionActionDetails {
+  enterPictureInPictureReason?: EnterPictureInPictureReason;
+}
+
+/**
  * Extend MediaSession to support Chrome-specific actions
  */
 interface MediaSession {

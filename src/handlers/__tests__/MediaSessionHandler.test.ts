@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock, type MockProxy } from 'vitest-mock-extended';
 import { createTestContainer } from '../../test-utils/test-container';
 import { MediaSessionHandler } from '../MediaSessionHandler';
@@ -55,6 +55,48 @@ describe('MediaSessionHandler', () => {
     mockPipManager.open.mockResolvedValue(undefined);
     actionCb();
     expect(mockPipManager.open).toHaveBeenCalled();
+  });
+
+  describe('automatic PiP and full screen', () => {
+    /** Registers the handler and returns it, with document.fullscreenElement set. */
+    function registeredHandler(fullscreen: boolean): MediaSessionActionHandler {
+      const setActionHandler = vi.fn();
+      vi.stubGlobal('navigator', { ...navigator, mediaSession: { setActionHandler } });
+      // jsdom has no Fullscreen API
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        value: fullscreen ? document.body : null,
+      });
+      mockPipManager.open.mockResolvedValue(undefined);
+      handler.initialize();
+      return setActionHandler.mock.calls[0][1] as MediaSessionActionHandler;
+    }
+    const details = (reason?: EnterPictureInPictureReason): MediaSessionActionDetails => ({
+      action: 'enterpictureinpicture' as MediaSessionAction,
+      enterPictureInPictureReason: reason,
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(document, 'fullscreenElement');
+    });
+
+    it("Chrome's automatic PiP is skipped in full screen", () => {
+      registeredHandler(true)(details('contentoccluded'));
+      expect(mockPipManager.open).not.toHaveBeenCalled();
+    });
+
+    it("Chrome's automatic PiP opens outside full screen", () => {
+      registeredHandler(false)(details('contentoccluded'));
+      expect(mockPipManager.open).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['useraction', undefined] as const)(
+      'reason %s opens PiP in full screen too',
+      (reason) => {
+        registeredHandler(true)(details(reason));
+        expect(mockPipManager.open).toHaveBeenCalledTimes(1);
+      }
+    );
   });
 
   it('enterpictureinpicture when open rejects logs error', () => {
